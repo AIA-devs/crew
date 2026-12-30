@@ -147,7 +147,7 @@ describe("config", () => {
   test("the shared rules and the install examples name nobody: the owner, the server and the projects come from settings", () => {
     for (const file of ["agents/SHARED.md", "agents/SUBAGENT.md", "config/agent.example.md", "config/agents.example.json", "config/crew.env.example", "deploy/crew.service", "deploy/crew-apns.conf.example"]) {
       const text = readFileSync(join(repoRoot, file), "utf8");
-      assert.doesNotMatch(text, /Andrei|Андре|claude-box|tail44dc01|orchestrator|Tbilisi|recapp|KMW2MBWU83/i, file);
+      assert.doesNotMatch(text, /Andrei|Андре|claude-box|tail44dc01|(?<!CREW_PROJECT_)orchestrator|Tbilisi|recapp|KMW2MBWU83/i, file);
     }
     assert.deepEqual(readdirSync(join(repoRoot, "agents")).sort(), ["SHARED.md", "SUBAGENT.md"]);
     for (const file of ["agents/SHARED.md", "agents/SUBAGENT.md"]) assert.doesNotMatch(readFileSync(join(repoRoot, file), "utf8"), /\bt3_/, `${file}: a tool is written {{t3:thread_read}}, so that it has the name the agent sees`);

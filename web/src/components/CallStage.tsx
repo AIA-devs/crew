@@ -1,30 +1,28 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { playbackLevel, startRingtone } from "../audio/index.ts";
 import { calls, type Session } from "../callSession.ts";
-import { duration, parseTime } from "../time.ts";
-import type { ActivityKind, CallView, Phase } from "../types.ts";
+import type { EnvironmentLink } from "../environments.ts";
+import { inRoom, joinedLine, joinedSpeech } from "../room.ts";
+import { useRoomMotion } from "../roomMotion.ts";
+import { duration } from "../time.ts";
+import { callSince } from "../transfer.ts";
+import type { ActivityKind, AgentView, CallView, Look, Phase } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { runFigureMotion } from "../figureMotion.ts";
+import { PHASE_LABEL, stagePhase, type StagePhase } from "../stagePhase.ts";
 import { cls, prefersReducedMotion } from "../util.ts";
 import { ACTIVITY_LABEL, ActivityIcon, useSwap } from "./Activity.tsx";
 import { Avatar, CrewLogo, useAgentTint, type AvatarState } from "./Avatar.tsx";
+import { TapToContinue } from "./CallHandoff.tsx";
+import { joinedOf, RoomGroups, RoomSay, RoomUnder, useRoom, useSeatFocus, useTransferShown } from "./CallRoom.tsx";
 import { CallText } from "./CallText.tsx";
+import { MeetingStage } from "./MeetingStage.tsx";
+import { Hand } from "./MeetingPeople.tsx";
 import { HangupIcon, MaximizeIcon, MessageIcon, MicIcon, MicOffIcon, MinimizeIcon, PhoneFillIcon, PhoneIcon, RefreshIcon, WifiOffIcon } from "./icons.tsx";
-
-export type StagePhase = "offline" | "connecting" | "listening" | "thinking" | "speaking" | "muted" | "nomic";
-
-export const PHASE_LABEL: Record<StagePhase, string> = {
-  offline: "offline",
-  connecting: "connecting…",
-  listening: "listening",
-  thinking: "thinking",
-  speaking: "speaking",
-  muted: "muted",
-  nomic: "no microphone"
-};
 
 const ORB_STATE: Record<StagePhase, AvatarState> = {
   offline: "idle",
+  joining: "idle",
   connecting: "idle",
   listening: "listening",
   thinking: "thinking",
@@ -50,19 +48,6 @@ function callButtonCenter(): { x: number; y: number } | null {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }
 
-export function stagePhase(session: Session, phase: Phase | undefined, offline: boolean): StagePhase {
-  if (offline) return "offline";
-  if (!session.callId || session.ringing) return "connecting";
-  if (session.mic === "error") return "nomic";
-  const agent: Phase = session.speaking ? "speaking" : (phase ?? "listening");
-  if (session.muted && agent === "listening") return "muted";
-  return agent;
-}
-
-function startOf(session: Session, call: CallView | null): number {
-  return call?.direction === "in" ? (parseTime(call.startedAt) ?? session.since) : session.since;
-}
-
 function Timer({ since }: { since: number }) {
   const now = useNow(1000);
   return <>{duration(now - since)}</>;
@@ -86,7 +71,7 @@ function PhaseGlyph({ phase, activity = null }: { phase: StagePhase; activity?: 
       </span>
     );
   }
-  if (phase === "thinking" || phase === "connecting" || phase === "offline") {
+  if (phase === "thinking" || phase === "connecting" || phase === "joining" || phase === "offline") {
     return (
       <span className="glyph glyph-dots" aria-hidden="true">
         <i />
@@ -165,9 +150,10 @@ function useLevels(root: RefObject<HTMLElement | null>, active: boolean, speakin
   }, [active, root]);
 }
 
-function Rings({ agentId, agentName, phase, size }: { agentId: string; agentName: string; phase: StagePhase; size: "desk" | "phone" | "ring" }) {
+function Rings({ agentId, agentName, phase, size, who, look }: { agentId: string; agentName: string; phase: StagePhase; size: "desk" | "phone" | "ring"; who?: string; look?: Look | null }) {
   const state = ORB_STATE[phase];
-  const tint = useAgentTint(agentId);
+  const tint = useAgentTint(agentId, look);
+  const figure = <Avatar id={agentId} name={agentName} figure="full" size={size === "desk" ? 176 : 156} state={state} look={look} className="call-avatar" />;
   return (
     <div className={cls("rings", `rings-${size}`, `ph-${phase}`)} style={tint ? { ["--ft" as string]: tint } : undefined}>
       <span className="ring r1" />
@@ -176,7 +162,13 @@ function Rings({ agentId, agentName, phase, size }: { agentId: string; agentName
         <rect x="2.3" y="2.3" width="95.4" height="95.4" rx="29.6" pathLength={100} />
       </svg>
       <span className="rings-figure">
-        <Avatar id={agentId} name={agentName} figure="full" size={size === "desk" ? 176 : 156} state={state} className="call-avatar" />
+        {who ? (
+          <span className="room-who" data-who={who}>
+            {figure}
+          </span>
+        ) : (
+          figure
+        )}
       </span>
     </div>
   );
@@ -190,6 +182,9 @@ export function CallStage({
   call,
   phase,
   activity,
+  agents,
+  calls: legs,
+  servers,
   offline,
   voiceWarning,
   otherRing,
@@ -203,6 +198,9 @@ export function CallStage({
   call: CallView | null;
   phase: Phase | undefined;
   activity: ActivityKind | null;
+  agents: AgentView[];
+  calls: Record<string, CallView>;
+  servers: EnvironmentLink[];
   offline: boolean;
   voiceWarning: string;
   otherRing: { call: CallView; agentName: string } | null;
@@ -216,7 +214,9 @@ export function CallStage({
   const root = useRef<HTMLDivElement>(null);
   const tr = useRef<HTMLDivElement>(null);
   const hangup = useRef<HTMLButtonElement>(null);
-  const sessionKey = session ? `${session.agentId}:${session.since}` : null;
+  const tap = useRef<HTMLButtonElement>(null);
+  const sessionKey = session ? String(session.since) : null;
+  const tapping = !!session?.tap;
 
   useEffect(() => {
     if (session) {
@@ -256,13 +256,17 @@ export function CallStage({
 
   const live = session ? { session, agentName, call, phase, activity, mini: minimized } : kept;
   const open = !!session && !minimized;
+  const meeting = !tapping && live?.call?.floor ? live.call : null;
 
   useEffect(() => {
-    if (open && entered) hangup.current?.focus({ focusVisible: false } as FocusOptions);
-  }, [open, entered]);
+    if (open && entered) (tapping ? tap.current : hangup.current)?.focus({ focusVisible: false } as FocusOptions);
+  }, [open, entered, tapping, meeting?.id]);
 
   const stage = live ? stagePhase(live.session, live.phase, offline) : "connecting";
   useLevels(root, open, stage === "speaking");
+  const room = useRoom(live && !meeting ? { session: live.session, agentName: live.agentName, calls: legs, agents, servers, offline } : null);
+  useRoomMotion(root, room && open ? room.layout.large.who : null);
+  useSeatFocus(root, room && open ? room.layout.large.who : null);
 
   const transcript = live?.call?.transcript ?? [];
   useLayoutEffect(() => {
@@ -273,19 +277,41 @@ export function CallStage({
   });
 
   if (!live) return null;
+  if (meeting?.floor) {
+    return (
+      <div
+        ref={root}
+        className={cls("call-stage is-meeting", entered && !!session && "is-open", live.mini && "is-mini")}
+        role="dialog"
+        aria-modal={open}
+        aria-label={`Call with ${meeting.floor.activeSpeaker.name}`}
+        aria-hidden={!open}
+        inert={!open}
+        data-phase={stage}
+      >
+        <MeetingStage key={meeting.id} session={live.session} call={meeting} floor={meeting.floor}
+          hostName={live.agentName} phase={stage} agents={agents} legs={legs} servers={servers}
+          warning={voiceWarning} otherRing={otherRing} minimize={onMinimize} hangup={hangup} />
+      </div>
+    );
+  }
+  if (!room) return null;
   const s = live.session;
   const name = live.agentName;
-  const since = startOf(s, live.call);
+  const { layout, seated } = room;
+  const large = layout.large;
+  const server = servers.find((env) => env.current)?.name ?? null;
+  const timer = <span className="st-time call-timer">{s.callId ? <Timer since={callSince(s, live.call)} /> : "0:00"}</span>;
   const visible = transcript.slice(-3);
   const offset = transcript.length - visible.length;
   const micErr = s.micError ? splitError(s.micError, name) : null;
-  const sub = !s.micError && s.mic === "starting" ? (s.micNote ?? "Turning on the microphone…") : !s.micError && s.muted ? "Your microphone is off" : "";
+  const sub = s.leaving ? "" : !s.micError && s.mic === "starting" ? (s.micNote ?? "Turning on the microphone…") : !s.micError && s.muted ? "Your microphone is off" : "";
   const closing = !session;
 
   return (
     <div
       ref={root}
-      className={cls("call-stage", narrow && "is-phone", entered && !!session && "is-open", live.mini && "is-mini", closing && "is-closing")}
+      className={cls("call-stage", narrow && "is-phone", entered && !!session && "is-open", live.mini && "is-mini", closing && "is-closing", tapping && "is-tap")}
       role="dialog"
       aria-modal={open}
       aria-label={`Call with ${name}`}
@@ -294,46 +320,40 @@ export function CallStage({
       data-phase={stage}
     >
       <div className="stage-bg" aria-hidden="true" />
-      <div className="st-top st-in" style={{ ["--i" as string]: 0 }}>
-        {narrow ? (
+      <div className="st-top st-in" style={{ ["--i" as string]: 0 }} inert={tapping}>
+        {narrow && (
           <button type="button" className="glass-btn st-min" onClick={onMinimize} aria-label="Minimize call" title="Minimize">
             <MinimizeIcon size={20} strokeWidth={2} />
           </button>
-        ) : (
-          <>
-            <span className={cls("st-dot", s.callId && "is-live")} aria-hidden="true" />
-            <span className="st-agent">{name}</span>
-            <span className="st-time call-timer">{s.callId ? <Timer since={since} /> : "0:00"}</span>
-            <span className="st-fill" />
-            <button type="button" className="glass-btn st-min" onClick={onMinimize} aria-label="Minimize call" title="Minimize">
-              <MinimizeIcon size={18} />
-            </button>
-          </>
         )}
-      </div>
-      <div className="st-center">
-        {narrow && (
-          <div className="st-phone-title st-in" style={{ ["--i" as string]: 1 }}>
-            <h2 className="call-name">{name}</h2>
-            <span className="st-time call-timer">{s.callId ? <Timer since={since} /> : "0:00"}</span>
-          </div>
-        )}
-        <div className="st-in st-av" style={{ ["--i" as string]: 1 }}>
-          <Rings agentId={s.agentId} agentName={name} phase={stage} size={narrow ? "phone" : "desk"} />
-        </div>
+        <span className={cls("st-dot", s.callId && "is-live")} aria-hidden="true" />
+        <span className="st-agent">{layout.top.label ?? name}</span>
+        {timer}
+        <span className="st-fill" />
+        <span className="room-count">{inRoom(layout.top.count)}</span>
         {!narrow && (
-          <h2 className="call-name st-in" style={{ ["--i" as string]: 2 }}>
-            {name}
-          </h2>
+          <button type="button" className="glass-btn st-min" onClick={onMinimize} aria-label="Minimize call" title="Minimize">
+            <MinimizeIcon size={18} />
+          </button>
         )}
-        <div className="st-in" style={{ ["--i" as string]: 3 }}>
-          <PhasePill phase={stage} activity={live.activity} />
-        </div>
-        <p className={cls("st-sub", sub ? "call-note" : "is-empty")} aria-live="polite">
-          {sub}
-        </p>
       </div>
-      <div className="st-body">
+      <div className="st-center room-main" inert={tapping}>
+        <div className="st-in st-av" style={{ ["--i" as string]: 1 }}>
+          <Rings agentId={large.agentId} agentName={large.name} phase={s.joining && !offline ? "joining" : stage} size={narrow ? "phone" : "desk"} who={large.who} look={large.remote ? large.look : undefined} />
+        </div>
+        <div className="room-info">
+          <div key={large.who} className="room-id st-in" style={{ ["--i" as string]: 2 }}>
+            <h2 className="call-name">{large.name}</h2>
+            <RoomUnder large={large} />
+          </div>
+          <div className="st-in" style={{ ["--i" as string]: 3 }}>
+            <PhasePill phase={stage} activity={live.activity} />
+          </div>
+          <RoomSay transfer={s.transfer} announce={!s.leaving} note={sub} />
+        </div>
+      </div>
+      <RoomGroups groups={layout.groups} callId={s.callId} shown={seated && !tapping} />
+      <div className="st-body" inert={tapping}>
         {otherRing && (
           <div className="call-other" role="alert">
             <PhoneIcon size={16} />
@@ -420,8 +440,8 @@ export function CallStage({
           )}
         </div>
       </div>
-      <div className={cls("st-ctl", narrow && "is-phone")}>
-        <CallText agentId={s.agentId} callId={s.callId} name={name} />
+      <div className={cls("st-ctl", narrow && "is-phone")} inert={tapping}>
+        <CallText agentId={s.agentId} callId={s.leaving ? null : s.callId} name={name} />
         <div className="st-ctl-row">
           <button
             type="button"
@@ -466,6 +486,7 @@ export function CallStage({
           </button>
         )}
       </div>
+      {s.tap && !closing && <TapToContinue name={name} server={server} button={tap} onContinue={() => calls.continueCall()} onSkip={() => calls.hangUp()} />}
     </div>
   );
 }
@@ -501,14 +522,24 @@ export function CallBar({
   }, [session, agentName, call, phase, activity]);
   const live = session ? { session, agentName, call, phase, activity } : kept;
   const stage = live ? stagePhase(live.session, live.phase, offline) : "connecting";
-  const pill = pillOf(stage, live?.activity);
+  const floor = live?.call?.floor;
+  const speaker = floor?.activeSpeaker;
+  const hands = floor?.participants.filter((p) => p.handRaised).length ?? 0;
+  const label = speaker ? [speaker.name, speaker.environment?.name].filter(Boolean).join(" · ") : live?.agentName;
+  const pill = pillOf(stage, speaker ? null : live?.activity);
+  const shown = useTransferShown(live?.session.transfer);
+  const move = shown ? joinedOf(live?.session.transfer) : null;
   return (
     <div className={cls("callbar", open && !!session && "is-open")} aria-hidden={!session} inert={!session}>
       {live && (
-        <div className="callbar-inner" role="region" aria-label={`Call with ${live.agentName}`}>
+        <div className="callbar-inner" role="region" aria-label={`Call with ${label}`}>
           <span className="bar-dot" aria-hidden="true" />
-          <span className="bar-title">Call with {live.agentName}</span>
-          <span className="bar-time">{live.session.callId ? <Timer since={startOf(live.session, live.call)} /> : "0:00"}</span>
+          <span className={cls("bar-title", move && "is-joined")}>{move ? joinedLine(move) : `Call with ${label}`}</span>
+          {hands > 0 && <span role="img" aria-label={`Raised hands, ${hands}`}><Hand number={hands} /></span>}
+          <span className="sr-only" aria-live="polite">
+            {speaker ? label : move && !live.session.leaving ? joinedSpeech(move) : ""}
+          </span>
+          <span className="bar-time">{live.session.callId ? <Timer since={callSince(live.session, live.call)} /> : "0:00"}</span>
           <span className={cls("bar-phase", `phase-${stage}`, pill.activity && `act-${pill.activity}`)} data-activity={pill.activity ?? undefined}>
             <PhaseGlyph phase={stage} activity={pill.activity} />
             <span>{pillLabel(pill)}</span>

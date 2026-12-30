@@ -27,6 +27,10 @@ export type AgentConfig = {
   forkThreadId?: string;
   createdBy?: string;
   boundThreadId?: string;
+  introduced?: boolean;
+  madeFolder?: boolean;
+  removedAt?: string;
+  trash?: string;
 };
 
 export const AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;
@@ -49,6 +53,7 @@ export type Config = {
   gitAuthor: GitAuthor | null;
   host: string;
   port: number;
+  demoApps?: string;
   t3Home: string;
   t3Bin: string | null;
   t3Db: string;
@@ -56,7 +61,7 @@ export type Config = {
   t3Host: T3Host;
   claudeHome: string;
   claudeTranscripts: string;
-  voiceMode: "elevenlabs" | "fake";
+  voiceMode: "elevenlabs" | "speechify" | "fake";
   voiceId: string;
   ttsModel: string;
   ttsFallbackModel: string;
@@ -98,10 +103,16 @@ export type Config = {
   agentsFile: string;
   voicesFile: string;
   elevenLabsKeyFile: string;
+  speechifyKeyFile: string;
   fileRoots: string[] | null;
   workspace: string[] | null;
   allowedOrigins: string[];
   environments: Environment[];
+  environmentName: string | null;
+  frontAgent: string | null;
+  projectOrchestrators?: string;
+  adminFrom: string[];
+  peerKeyFile: string;
   rulesDir: string;
   webDist: string;
   repoRoot: string;
@@ -240,6 +251,44 @@ export function parseEnvironments(value: string | undefined): Environment[] {
   return found;
 }
 
+function originOf(url: string): string | null {
+  return URL.canParse(url) ? new URL(url).origin : null;
+}
+
+export function uniqueEnvironments(environments: Environment[]): Environment[] {
+  const seen = new Set<string>();
+  for (const env of environments) {
+    const key = env.name.toLowerCase();
+    if (seen.has(key)) throw new Error(`CREW_ENVIRONMENTS names "${env.name}" twice`);
+    seen.add(key);
+  }
+  return environments;
+}
+
+export function environmentName(value: string | undefined, environments: readonly Environment[], allowedOrigins: readonly string[]): string | null {
+  const text = (value ?? "").trim();
+  if (text) {
+    const found = environments.find((env) => env.name === text) ?? environments.find((env) => env.name.toLowerCase() === text.toLowerCase());
+    if (!found) throw new Error(`CREW_ENVIRONMENT "${text}" is not one of CREW_ENVIRONMENTS (${environments.map((env) => env.name).join(", ") || "none"})`);
+    return found.name;
+  }
+  const origins = new Set(allowedOrigins.map(originOf).filter((origin): origin is string => origin !== null));
+  const own = environments.filter((env) => origins.has(originOf(env.url) ?? ""));
+  return own.length === 1 ? own[0]!.name : null;
+}
+
+export function adminFrom(value: string | undefined, environments: readonly Environment[]): string[] {
+  const names: string[] = [];
+  for (const item of (value ?? "").split(",")) {
+    const text = item.trim();
+    if (!text) continue;
+    const found = environments.find((env) => env.name.toLowerCase() === text.toLowerCase());
+    if (!found) throw new Error(`CREW_ADMIN_FROM "${text}" is not one of CREW_ENVIRONMENTS (${environments.map((env) => env.name).join(", ") || "none"})`);
+    if (!names.includes(found.name)) names.push(found.name);
+  }
+  return names;
+}
+
 export function fileRoots(value: string | undefined): string[] | null {
   if (value === undefined) return null;
   if (value.trim().toLowerCase() === "off") return [];
@@ -255,6 +304,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const t3Host = hostOf(env.CREW_T3);
   const t3Home = absolute(t3Host.home(env), process.cwd());
   const claudeDir = absolute(env.CLAUDE_CONFIG_DIR || "~/.claude", process.cwd());
+  const allowedOrigins = list(env.CREW_ALLOWED_ORIGINS);
+  const environments = uniqueEnvironments(parseEnvironments(env.CREW_ENVIRONMENTS));
+  const speechify = env.CREW_VOICE === "speechify";
   return {
     configDir: config,
     ownerName: cleanOwnerName(env.CREW_OWNER_NAME),
@@ -263,6 +315,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     gitAuthor: parseGitAuthor(env.CREW_GIT_AUTHOR),
     host: env.CREW_HOST || "0.0.0.0",
     port: int(env.CREW_PORT, 4830),
+    demoApps: env.CREW_DEMO_APPS,
     t3Home,
     t3Bin: env.T3_BIN ? absolute(env.T3_BIN, process.cwd()) : null,
     t3Db: absolute(env.T3_DB || join(t3Home, "userdata", "statev2.sqlite"), process.cwd()),
@@ -270,10 +323,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     t3Host,
     claudeHome: claudeDir,
     claudeTranscripts: join(claudeDir, "projects"),
-    voiceMode: env.CREW_VOICE === "fake" ? "fake" : "elevenlabs",
-    voiceId: env.CREW_VOICE_ID || "SAz9YHcvj6GT2YYXdXww",
-    ttsModel: env.CREW_TTS_MODEL || "eleven_v4_turbo",
-    ttsFallbackModel: env.CREW_TTS_FALLBACK_MODEL || "eleven_flash_v2_5",
+    voiceMode: env.CREW_VOICE === "fake" ? "fake" : speechify ? "speechify" : "elevenlabs",
+    voiceId: env.CREW_VOICE_ID || (speechify ? "vasilisa" : "SAz9YHcvj6GT2YYXdXww"),
+    ttsModel: env.CREW_TTS_MODEL || (speechify ? "simba-3.5" : "eleven_v4_turbo"),
+    ttsFallbackModel: speechify ? "" : env.CREW_TTS_FALLBACK_MODEL || "eleven_flash_v2_5",
     sttModel: env.CREW_STT_MODEL || "scribe_v3",
     sttLiveModel: env.CREW_STT_LIVE_MODEL || "scribe_v3_live",
     speechRate: speechRate(env.CREW_SPEECH_RATE),
@@ -310,12 +363,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     quietHours: (env.CREW_QUIET_HOURS ?? "").trim(),
     watchdogMs: int(env.CREW_WATCHDOG_MS, 1800000),
     agentsFile: absolute(env.CREW_AGENTS || join(config, "agents.json"), repoRoot),
-    voicesFile: absolute(env.CREW_VOICES || "config/voices.json", repoRoot),
+    voicesFile: absolute(env.CREW_VOICES || (speechify ? "config/voices.speechify.json" : "config/voices.json"), repoRoot),
     elevenLabsKeyFile: absolute(env.CREW_ELEVENLABS_KEY_FILE || join(config, "keys", "elevenlabs.key"), process.cwd()),
+    speechifyKeyFile: absolute(env.CREW_SPEECHIFY_KEY_FILE || join(config, "keys", "speechify.key"), process.cwd()),
     fileRoots: fileRoots(env.CREW_FILE_ROOTS),
     workspace: fileRoots(env.CREW_WORKSPACE),
-    allowedOrigins: list(env.CREW_ALLOWED_ORIGINS),
-    environments: parseEnvironments(env.CREW_ENVIRONMENTS),
+    allowedOrigins,
+    environments,
+    environmentName: environmentName(env.CREW_ENVIRONMENT, environments, allowedOrigins),
+    frontAgent: (env.CREW_FRONT_AGENT ?? "").trim() || null,
+    projectOrchestrators: (env.CREW_PROJECT_ORCHESTRATORS ?? "").trim(),
+    adminFrom: adminFrom(env.CREW_ADMIN_FROM, environments),
+    peerKeyFile: absolute(env.CREW_PEER_KEY_FILE?.trim() || join(config, "keys", "peer.key"), process.cwd()),
     rulesDir: absolute(env.CREW_RULES_DIR || "agents", repoRoot),
     webDist: absolute(env.CREW_WEB_DIST || "web/dist", repoRoot),
     repoRoot,
@@ -398,6 +457,10 @@ export function readAppAgent(home: string, id: string): AgentConfig {
     ...(typeof raw.forkThreadId === "string" && raw.forkThreadId ? { forkThreadId: raw.forkThreadId } : {}),
     ...(typeof raw.createdBy === "string" && raw.createdBy ? { createdBy: raw.createdBy } : {}),
     ...(typeof raw.boundThreadId === "string" && raw.boundThreadId ? { boundThreadId: raw.boundThreadId } : {}),
+    ...(typeof raw.introduced === "boolean" ? { introduced: raw.introduced } : {}),
+    ...(raw.madeFolder === true ? { madeFolder: true } : {}),
+    ...(typeof raw.removedAt === "string" && raw.removedAt ? { removedAt: raw.removedAt } : {}),
+    ...(typeof raw.trash === "string" && isAbsolute(raw.trash) ? { trash: resolve(raw.trash) } : {}),
     ...instancesOf(raw),
   };
 }

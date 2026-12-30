@@ -6,6 +6,7 @@ import type { Config } from "./config.ts";
 import { BACKGROUND_CAP_MS } from "./context.ts";
 import type { Prompts, WaitingKind } from "./prompts.ts";
 import { errorText } from "./errors.ts";
+import { OncePer } from "./oncePer.ts";
 import { accountTitle, type Fallback, limitSwitchText, type LimitMove, movedResumeText } from "./fallback.ts";
 import { wordsBeforeTools } from "./handover.ts";
 import { buildInbox, type InboxItem, type InboxPrompt } from "./inbox.ts";
@@ -29,7 +30,7 @@ function runStarted(status: string): boolean {
   return status === "running" || status === "waiting" || isTerminal(status);
 }
 
-export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null; linked?: boolean; waiting?: WaitingKind };
+export type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task: string | null; linked?: boolean; waiting?: WaitingKind; callable: boolean };
 export type AgentStatus = "idle" | "working" | "waiting-for-you" | "refreshing" | "error";
 export type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
 export type AgentView = {
@@ -77,16 +78,18 @@ export function sortViews(views: AgentView[]): AgentView[] {
 }
 
 export type CallHooks = {
+  floorVersion?(callId: string): number | undefined;
   agentReply(callId: string, text: string, run?: RunTimes | null, key?: string | null): Promise<void>;
   activeCall(agentId: string): CallView | null;
   agentInterim?(callId: string, text: string, runId?: string | null, key?: string | null): void;
   agentSays?(callId: string, text: string, key?: string | null, runId?: string | null): void;
   agentMerged?(callId: string, run: RunTimes, into: string): Promise<void>;
-  agentTook?(callId: string, runId: string, resentFrom: string | null, busy: boolean): void;
+  agentTook?(callId: string, runId: string, resentFrom: string | null, busy: boolean, version?: number): void;
   quiet?(agentId: string): boolean;
+  waitingSince?(agentId: string): number | null;
 };
 
-type CallPart = { callId: string; words: boolean };
+type CallPart = { callId: string; words: boolean; stale: boolean };
 
 export type SupervisorDeps = {
   cfg: Config;
@@ -108,6 +111,8 @@ export type SupervisorDeps = {
   fallback?: Fallback;
   logins?: Logins;
   loginAlarm?: { tick(): void };
+  taskReady?(agentId: string, taskId?: string): boolean;
+  callable?(threadId: string): boolean;
 };
 
 const dueKey = (runId: string) => `due:${runId}`;
@@ -141,6 +146,9 @@ const FRAGMENT_WORDS = 3;
 const MARKERS = /\[\[[^\]\n]*\]\]/gu;
 const LEADING_MARKERS = /^\s*(?:\[\[[^\]\n]*\]\]\s*)*/u;
 const FINISHED_END = /[.!?…:;][»"”')\]]*$/u;
+export const WAIT_POLL_MS = 50;
+export const WAIT_POLL_MAX_MS = 20_000;
+export const CALL_POLL_LOG_MS = 60_000;
 
 function unfinished(text: string): boolean {
   const plain = text.replace(MARKERS, "").trim();
@@ -247,6 +255,8 @@ export class Supervisor {
   private timer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private callTimer: ReturnType<typeof setInterval> | null = null;
+  private callTicks = 0;
+  private readonly callPollLog = new OncePer<object>(CALL_POLL_LOG_MS, () => this.deps.clock().getTime());
   private polling: Promise<void> | null = null;
   private again: Promise<void> | null = null;
   private scanned = false;
@@ -272,7 +282,7 @@ export class Supervisor {
     this.timer.unref?.();
     const callPollMs = this.deps.cfg.callPollMs;
     if (callPollMs > 0 && callPollMs < this.deps.cfg.pollMs) {
-      this.callTimer = setInterval(() => void this.pollCalls(), callPollMs);
+      this.callTimer = setInterval(() => void this.callTick(Math.max(1, Math.round(callPollMs / WAIT_POLL_MS))), Math.min(WAIT_POLL_MS, callPollMs));
       this.callTimer.unref?.();
     }
     void this.poll();
@@ -343,20 +353,38 @@ export class Supervisor {
     return this.polling;
   }
 
-  pollCalls(): Promise<void> {
+  private callTick(every: number): Promise<void> {
+    this.callTicks = (this.callTicks + 1) % every;
+    return this.pollCalls(this.callTicks !== 0);
+  }
+
+  private waiting(calls: CallHooks, agentId: string, now: number): boolean {
+    const since = calls.waitingSince?.(agentId) ?? null;
+    return since !== null && now - since < WAIT_POLL_MAX_MS;
+  }
+
+  pollCalls(waitingOnly = false): Promise<void> {
     if (this.polling || !this.scanned) return Promise.resolve();
-    const inCall = this.deps.agents.list.filter((agent) => this.deps.calls().activeCall(agent.id)?.status === "active").map((agent) => agent.id);
+    const calls = this.deps.calls();
+    const now = Date.now();
+    const inCall = this.deps.agents.list.filter((agent) => calls.activeCall(agent.id)?.status === "active" && (!waitingOnly || this.waiting(calls, agent.id, now))).map((agent) => agent.id);
     if (inCall.length === 0) return Promise.resolve();
     this.polling = (async () => {
       for (const agentId of inCall) {
         try {
           await this.pollCallAgent(agentId);
-        } catch {}
+        } catch (error) {
+          this.callPollFailed(agentId, error);
+        }
       }
     })().finally(() => {
       this.polling = null;
     });
     return this.polling;
+  }
+
+  private callPollFailed(agentId: string, error: unknown): void {
+    if (this.callPollLog.ok(this)) this.deps.store.addEvent("call-poll-failed", agentId, { error: errorText(error) });
   }
 
   private async pollCallAgent(agentId: string): Promise<void> {
@@ -369,7 +397,12 @@ export class Supervisor {
     if (this.deps.agents.hasOutbox(agentId)) await this.deps.agents.kick(agentId);
   }
 
-  private speakEarly(agentId: string, threadId: string): void {
+  flushEarly(agentId: string): void {
+    const threadId = this.deps.store.agent(agentId)?.current_thread_id ?? null;
+    if (threadId) this.speakEarly(agentId, threadId, true);
+  }
+
+  private speakEarly(agentId: string, threadId: string, whole = false): void {
     const calls = this.deps.calls();
     const call = calls.activeCall(agentId);
     if (!call || call.status !== "active" || !calls.agentInterim) return;
@@ -384,7 +417,7 @@ export class Supervisor {
     const replies = messages.filter((message) => message.role === "assistant");
     for (const [index, message] of replies.entries()) {
       const part = parts.get(message.id);
-      if (part?.callId !== call.id) continue;
+      if (part?.callId !== call.id || part.stale) continue;
       const from = spoken.get(message.id) ?? 0;
       if (from === WHOLE || isSilent(message.text) || (!message.streaming && (isLimitText(message.text) || isLoginText(message.text)))) continue;
       if (steered && !message.streaming && !marked.has(message.id) && unfinished(message.text)) {
@@ -400,7 +433,7 @@ export class Supervisor {
           continue;
         }
       }
-      const upTo = !message.streaming ? message.text.length : part.words ? finishedSentences(message.text, from) : from;
+      const upTo = !message.streaming || whole ? message.text.length : part.words ? finishedSentences(message.text, from) : from;
       if (upTo <= from) continue;
       spoken.set(message.id, message.streaming ? upTo : WHOLE);
       this.spokenEarly.set(latest.runId, spoken);
@@ -428,11 +461,21 @@ export class Supervisor {
     });
   }
 
+  private callPart(callId: string, words: boolean, version: unknown): CallPart {
+    const stale = typeof version === "number" && this.deps.calls().floorVersion?.(callId) !== version;
+    return { callId, words, stale };
+  }
+
+  private steeredCall(messageId: string): CallPart | null {
+    const body = this.deps.agents.steer(messageId)?.body;
+    return body?.source === "andrei-call" && body.callId ? this.callPart(body.callId, true, body.payload.floorVersion) : null;
+  }
+
   private callStart(runId: string, messages: T3Message[]): CallPart | null {
     const send = this.deps.store.send(runId);
     const carried = typeof send?.payload.continues === "string" ? this.deps.agents.steers(runId).findLast((steer) => steer.body.source === "andrei-call" && !messages.some((message) => message.id === steer.messageId)) : undefined;
-    if (carried?.body.callId) return { callId: carried.body.callId, words: true };
-    return this.inCall(send) ? { callId: send!.call_id!, words: send!.source === "andrei-call" } : null;
+    if (carried?.body.callId) return this.callPart(carried.body.callId, true, carried.body.payload.floorVersion);
+    return this.inCall(send) ? this.callPart(send!.call_id!, send!.source === "andrei-call", send!.payload.floorVersion) : null;
   }
 
   private callParts(run: T3Run, messages: T3Message[]): Map<string, CallPart> {
@@ -441,9 +484,9 @@ export class Supervisor {
     const parts = new Map<string, CallPart>();
     for (const message of messages) {
       if (message.role === "user") {
-        const callId = this.deps.agents.callOf(message.id);
-        const at = callId === null ? null : (this.deps.t3.readAt(message.threadId, message.id) ?? (isTerminal(run.status) ? message.createdAt : null));
-        if (callId !== null && at !== null) read.push({ at, part: { callId, words: true } });
+        const part = this.steeredCall(message.id);
+        const at = !part ? null : (this.deps.t3.readAt(message.threadId, message.id) ?? (isTerminal(run.status) ? message.createdAt : null));
+        if (part && at !== null) read.push({ at, part });
       } else {
         const part = read.findLast((words) => words.at <= message.createdAt)?.part ?? start;
         if (part) parts.set(message.id, part);
@@ -454,8 +497,8 @@ export class Supervisor {
 
   private callsIn(runId: string, messages: T3Message[]): string[] {
     const start = this.callStart(runId, messages);
-    const landed = messages.flatMap((message) => (message.role === "user" ? (this.deps.agents.callOf(message.id) ?? []) : []));
-    return [...new Set([...(start?.words ? [start.callId] : []), ...landed])];
+    const landed = messages.filter((message) => message.role === "user").map((message) => this.steeredCall(message.id));
+    return [...new Set([start, ...landed].flatMap((part) => part?.words && !part.stale ? [part.callId] : []))];
   }
 
   private markedAnswers(runId: string): Set<string> {
@@ -486,7 +529,7 @@ export class Supervisor {
     const replies = messages.filter((message) => message.role === "assistant");
     for (const [index, message] of (completed ? replies.slice(0, -1) : replies).entries()) {
       const part = parts.get(message.id);
-      if (!part) continue;
+      if (!part || part.stale) continue;
       const final = marked.has(message.id);
       const from = spoken.get(message.id) ?? (final ? 0 : undefined);
       if (from === undefined || from === WHOLE || isSilent(message.text) || (!completed && !final)) continue;
@@ -735,7 +778,7 @@ export class Supervisor {
     const parts = this.callParts(run, t3.messages(threadId, { runId: run.runId }));
     let answered: string | null = null;
     for (const answer of run.status === "completed" ? answers.slice(0, -1) : answers) {
-      if (!answer.marked) continue;
+      if (!answer.marked || parts.get(answer.id)?.stale || (send?.payload.meetingTask && !parts.has(answer.id))) continue;
       const key = sentKey(answer.id);
       const { topic, text, quiet } = readAnswer(answer);
       if (!store.isProcessed(key)) {
@@ -1030,10 +1073,15 @@ export class Supervisor {
     }
     if (run.status === "completed") {
       const last = this.deps.t3.finalAnswers(run.runId).at(-1);
-      const { topic, said, text, quiet } = readAnswer(last);
-      const silent = quiet !== null;
       const part = last ? parts.get(last.id) : undefined;
       const early = this.spokenRest(threadId, run.runId);
+      if (typeof send?.payload.meetingTask === "string" && this.deps.taskReady?.(agentId, send.payload.meetingTask)) {
+        store.addEvent("meeting-task-ready", agentId, { runId: run.runId });
+        if (!part) return;
+      }
+      if (part?.stale) return;
+      const { topic, said, text, quiet } = readAnswer(last);
+      const silent = quiet !== null;
       const posted = last?.marked === true && store.isProcessed(sentKey(last.id));
       if (quiet === "stray" && !posted) store.addEvent("silent-with-text", agentId, { runId: run.runId, source, text: text.slice(0, 500) });
       fileRest(topic, silent || posted ? [] : [this.deps.chat.post(agentId, "agent", "text", { text, via: part ? "call" : "text" }).id]);
@@ -1583,6 +1631,7 @@ export class Supervisor {
         watchdog_json: JSON.stringify({ ...watch, resumes: 0, silent: undefined }),
         ...(unparked ? { parked_json: null } : {}),
       });
+      if (sub.bg !== 1 && run.status === "completed" && this.deps.t3.latestRun(threadId)?.runId === run.runId && this.deps.t3.backgroundTasks(threadId) === 0) this.deps.taskReady?.(sub.agent_id);
       if (unparked) store.addEvent("subagent-unparked", sub.agent_id, { threadId, runId: run.runId });
       const mute = asked && !words && parts.length === 0 ? "\n(It ended this turn silent, although a message with a question reached it in this turn.)" : "";
       const note = lost ? `\n(A Claude login is lost, which stopped this turn. Crew never writes to a linked thread, so it does not continue by itself: once ${ownerName()} has logged in again, it goes on when someone writes to it.)` : finish ? "\n(Background job: Crew marked it done and archived its thread.)" : unparked ? `\n${parkEndedText(threadId)}` : "";
@@ -1763,6 +1812,7 @@ export class Supervisor {
       task: sub.task,
       ...(sub.linked ? { linked: true } : {}),
       ...(this.deps.prompts?.subWaitingKind(sub.thread_id) ? { waiting: this.deps.prompts.subWaitingKind(sub.thread_id) } : {}),
+      callable: this.deps.callable?.(sub.thread_id) ?? false,
     }));
   }
 
@@ -1818,7 +1868,7 @@ export class Supervisor {
       attention: openQuestions + blocked + ringing + missedUnseen,
       contextTokens: this.tokens.get(agentId) ?? null,
       model,
-      voiceId: row.voice_id ?? null,
+      voiceId: this.deps.agents.voiceId(agentId, row),
       link: row.current_thread_id ? this.deps.t3.link(row.current_thread_id) : null,
       subagents,
       projectName: agent.name,

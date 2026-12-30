@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Page, type TestType } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page, type TestType } from "@playwright/test";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -133,4 +133,10 @@ export async function liveTracks(page: Page): Promise<number> {
 
 export async function goOnline(page: Page): Promise<void> {
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
+}
+
+export async function expectJoined(line: Locator, text: string, timeout = 7_000): Promise<void> {
+  await expect(line).toHaveText(text, { timeout });
+  await expect(line).toHaveClass(/is-on/);
+  await expect(line).toHaveCSS("opacity", "1");
 }

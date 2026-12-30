@@ -186,7 +186,7 @@ export function policyFromConfig(cfg: Config, agents: AgentConfig[]): FilePolicy
     roots,
     openFolders: [cfg.configDir, ...projects, worktrees, join(cfg.t3Home, "userdata", "attachments")],
     closedFolders: [cfg.t3Home],
-    secretFiles: [cfg.elevenLabsKeyFile, ...(cfg.apnsKeyFile ? [cfg.apnsKeyFile] : []), join(cfg.home, "cli-token"), cfg.claudeCredentials],
+    secretFiles: [cfg.elevenLabsKeyFile, cfg.speechifyKeyFile, cfg.peerKeyFile, ...(cfg.apnsKeyFile ? [cfg.apnsKeyFile] : []), join(cfg.home, "cli-token"), cfg.claudeCredentials],
     projectFolders: [...projects, cfg.projectsDir, worktrees],
     agentHomes: [cfg.claudeHome],
     places: workspacePlaces(cfg, agents),

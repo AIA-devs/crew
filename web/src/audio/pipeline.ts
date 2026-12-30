@@ -109,11 +109,18 @@ export class SpeechPipeline {
   }
 
   reset(): void {
+    if (this.speaking) this.hooks.onSpeechGone?.();
     this.generation += 1;
     this.queue = [];
     this.segmenter.reset();
+    this.energy.resetScores();
     this.speaking = false;
     this.streamed = 0;
+  }
+
+  finish(): void {
+    if (this.segmenter.speaking) this.handle([this.segmenter.finish()]);
+    this.reset();
   }
 
   feed(frame: Float32Array, guard: EchoGuard): void {
@@ -205,6 +212,7 @@ export class SpeechPipeline {
       this.segmentStep(entry.frame, probability);
     }
     if (!this.segmenter.speaking) {
+      if (this.speaking) this.hooks.onSpeechGone?.();
       this.speaking = false;
       this.streamed = 0;
     }

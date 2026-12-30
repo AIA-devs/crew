@@ -676,7 +676,7 @@ final class AudioCallMachineTests: XCTestCase {
                     var effects: [CallEffect] = []
                     if case .speechStart = event { effects = machine.speechStarted(playing: false) }
                     if case .speechFrames(let samples, let first) = event { effects = machine.speechFrames(samples, first: first, streamId: "s1") }
-                    for case .send(.callStream(_, let id), let pcm) in effects {
+                    for case .send(.callStream(_, let id, nil), let pcm) in effects {
                         stream = id
                         streamed += pcm?.count ?? 0
                     }
@@ -690,7 +690,7 @@ final class AudioCallMachineTests: XCTestCase {
                 return nil
             }
             XCTAssertEqual(phrases.count, sent ? 1 : 0)
-            for case .send(.callStream(_, _), let pcm) in effects { streamed += pcm?.count ?? 0 }
+            for case .send(.callStream(_, _, nil), let pcm) in effects { streamed += pcm?.count ?? 0 }
             if let phrase = phrases.first {
                 XCTAssertEqual(phrase.stream, stream)
                 let audio = try XCTUnwrap(phrase.wav.flatMap(Wav.decode))

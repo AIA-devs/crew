@@ -5,7 +5,7 @@ import { type Config, loadConfig } from "../server/config.ts";
 import { type App, type AppOverrides, type CallLike, createApp } from "../server/main.ts";
 import type { SubStartInput } from "../server/subagents.ts";
 import { FakeT3 } from "../server/t3/fake.ts";
-import type { Announcement, CallDeps, CallView } from "../server/voice/call.ts";
+import type { Announcement, Arrival, CallDeps, CallPeer, CallView } from "../server/voice/call.ts";
 import { fakeTranscribeFile } from "../server/voice/longform.ts";
 import type { VoiceProvider } from "../server/voice/provider.ts";
 
@@ -87,6 +87,7 @@ export class StubCalls implements CallLike {
   readonly bound: string[] = [];
   readonly gone: string[] = [];
   readonly calls = new Map<string, CallView>();
+  private readonly endings = new Map<string, AbortController>();
   private seq = 0;
 
   constructor(deps: CallDeps) {
@@ -95,7 +96,8 @@ export class StubCalls implements CallLike {
 
   private make(agentId: string, direction: "in" | "out", status: CallView["status"], reason: string | null, notice = false): CallView {
     this.seq += 1;
-    const call: CallView = { id: `call${this.seq}`, agentId, direction, status, reason, startedAt: new Date().toISOString(), endedAt: null, transcript: [], ...(notice ? { notice: true } : {}) };
+    const startedAt = new Date().toISOString();
+    const call: CallView = { id: `call${this.seq}`, agentId, direction, status, reason, startedAt, firstAt: startedAt, endedAt: null, transcript: [], ...(notice ? { notice: true } : {}) };
     this.calls.set(call.id, call);
     this.deps.saveCall({ ...call });
     return call;
@@ -152,8 +154,16 @@ export class StubCalls implements CallLike {
     }
   }
 
+  endSignal(callId: string): AbortSignal | null {
+    if (this.calls.get(callId)?.status !== "active") return null;
+    const ending = this.endings.get(callId) ?? new AbortController();
+    this.endings.set(callId, ending);
+    return ending.signal;
+  }
+
   end(callId: string): void {
     this.log.push(`end ${callId}`);
+    this.endings.get(callId)?.abort();
     const call = this.calls.get(callId);
     if (call) {
       call.status = "ended";
@@ -228,6 +238,41 @@ export class StubCalls implements CallLike {
     const call = this.calls.get(callId);
     return call ? { ...call } : null;
   }
+
+  floorVersion(callId: string): number | undefined {
+    return this.calls.get(callId)?.floor?.floorVersion;
+  }
+
+  private readonly opened = new Set<string>();
+
+  async open(agentId: string, arrival: Arrival): Promise<CallView> {
+    this.log.push(`open ${agentId} from ${arrival.from.agentId}`);
+    const call = this.make(agentId, "in", "active", null);
+    this.opened.add(call.id);
+    return { ...call, from: { ...arrival.from, note: arrival.note } };
+  }
+
+  abandon(callId: string, why: string): boolean {
+    this.log.push(`abandon ${callId} ${why}`);
+    if (!this.opened.delete(callId)) return false;
+    this.endings.get(callId)?.abort();
+    this.calls.delete(callId);
+    return true;
+  }
+
+  claim(callId: string): CallView | null {
+    this.log.push(`claim ${callId}`);
+    return null;
+  }
+
+  async transfer(callId: string, to: { agentId: string; note?: string | null; intro?: string[] }): Promise<CallView> {
+    this.log.push(`transfer ${callId} ${to.agentId}`);
+    return this.make(to.agentId, "in", "active", null);
+  }
+
+  async transferAway(callId: string, to: CallPeer): Promise<void> {
+    this.log.push(`transferAway ${callId} ${to.environment?.name ?? ""}/${to.agentId}`);
+  }
 }
 
 export function png(width: number, height: number): Buffer {
@@ -279,10 +324,12 @@ export function makeApp(opts: { env?: Record<string, string>; agents?: AgentsArg
   const clock = opts.clock ?? new Clock();
   const fake = opts.fake ?? new FakeT3({ now: clock.now });
   let stub: StubCalls | null = null;
+  const startedAt = clock.ms;
   const app = createApp(fx.cfg, {
     t3: fake,
     voice: fakeVoice,
     clock: clock.now,
+    uptime: () => clock.ms - startedAt,
     gitHead: async () => "main",
     randomSuffix: () => "ab12",
     calls: (deps) => {

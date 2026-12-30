@@ -98,6 +98,9 @@ export const ImageIcon = stroke(["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0
 export const MusicIcon = stroke(["M9 18V5l12-2v13", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"]);
 export const PlusIcon = stroke(["M12 5v14", "M5 12h14"], 2);
 export const ArchiveIcon = stroke(["M3 4h18v4H3z", "M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8", "M10 12h4"]);
+export const ServerIcon = stroke(["M5 3h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M5 14h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z", "M7 6.5h.01", "M7 17.5h.01"]);
+export const TaskIcon = stroke(["M4 6h16", "M4 12h16", "M4 18h10"]);
+export const ReturnIcon = stroke(["M9 14L4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 0 11H11"], 2.2);
 
 export function DiceIcon({ size = 20, strokeWidth, ...rest }: P) {
   return (

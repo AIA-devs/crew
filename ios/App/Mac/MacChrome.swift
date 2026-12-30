@@ -129,7 +129,8 @@ struct MacCallStripRow: View {
     @Environment(CrewModel.self) private var model
 
     var body: some View {
-        let name: String = model.agentName(session.agentId)
+        let meeting = model.meetingLayout(session)
+        let name = meeting?.active.identity ?? model.callName(session)
         HStack(spacing: 8) {
             Button {
                 model.calls.maximize()
@@ -139,6 +140,10 @@ struct MacCallStripRow: View {
             .buttonStyle(DimOnPress())
             .accessibilityLabel(accessibility(name: name))
             .accessibilityHint("Opens the call screen")
+            if let raised = meeting?.others.first, raised.tile.hand {
+                MeetingHand(bird: raised)
+                    .accessibilityLabel("\(raised.identity), \(raised.handLabel)")
+            }
             Button {
                 model.calls.toggleMute()
             } label: {
@@ -188,10 +193,21 @@ struct MacCallStripRow: View {
     private func summary(name: String) -> some View {
         HStack(spacing: 8) {
             CallPhaseDot(phase: phase)
-            Text("Call with \(name)")
-                .font(.crew(.subheadline).weight(.semibold))
-                .foregroundStyle(Palette.workText)
-                .lineLimit(1)
+            CallTransferWatch(transfer: session.transfer) { (shown: CallTransfer?) in
+                ZStack(alignment: .leading) {
+                    if let shown {
+                        CallJoinedText(transfer: shown, style: .bar, font: .crew(.subheadline))
+                            .transition(.opacity)
+                    } else {
+                        Text("Call with \(name)")
+                            .font(.crew(.subheadline).weight(.semibold))
+                            .foregroundStyle(Palette.workText)
+                            .lineLimit(1)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.smooth(duration: 0.26), value: shown)
+            }
             CallTimer(since: since)
                 .font(.crew(.subheadline))
                 .monospacedDigit()
@@ -208,12 +224,11 @@ struct MacCallStripRow: View {
     }
 
     private var since: Date? {
-        guard session.callId != nil else { return nil }
-        return CallSince.of(session, state: model.state)
+        CallClock.since(session, calls: model.state.calls)
     }
 
     private func accessibility(name: String) -> String {
-        let activity: AgentActivity? = model.state.agent(session.agentId)?.activity
+        let activity: AgentActivity? = model.speakerActivity(session)
         return "Call with \(name). \(phase.accessibility(agentName: name, activity: activity))"
     }
 }

@@ -40,6 +40,7 @@ final class CrewModel {
     @ObservationIgnored private var cachedState: CrewState?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var environmentsTask: Task<Void, Never>?
+    @ObservationIgnored private var callHome: (server: URL, agentId: String)?
     @ObservationIgnored private var lifecycle: SocketLifecycle = SocketLifecycle()
     @ObservationIgnored private var parkTask: Task<Void, Never>?
     @ObservationIgnored private var cardSweep: CardSweep = CardSweep()
@@ -84,6 +85,17 @@ final class CrewModel {
         restoreDrafts(restored)
         uploads.onChange = { [weak self] in
             self?.noteDraftChange()
+        }
+        calls.setServers(environments)
+        calls.setSocket(url)
+        calls.onArrived = { [weak self] (url: URL) in
+            self?.callArrived(url)
+        }
+        calls.onSwitchServer = { [weak self] (target: CallServerSwitch) in
+            self?.followCall(target)
+        }
+        calls.onReturnHome = { [weak self] () -> Task<Void, Never>? in
+            self?.returnFromCall()
         }
         terminateObserver = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] (_: Notification) in
             MainActor.assumeIsolated {
@@ -167,13 +179,20 @@ final class CrewModel {
             if case .message(let message) = frame, message.agentId == openAgentId, isForeground, message.role != .andrei {
                 markRead(message.agentId)
             }
-        case .audio, .stopAudio, .moved:
+        case .audio, .stopAudio, .moved, .server:
             break
         }
     }
 
     func agentName(_ agentId: String) -> String {
         state.agent(agentId)?.name ?? agentId
+    }
+
+    func callName(_ session: CallSession) -> String {
+        if let transfer = session.transfer, transfer.agentId == session.agentId, session.moving || state.agent(session.agentId) == nil {
+            return transfer.to
+        }
+        return agentName(session.agentId)
     }
 
     func openChat(_ agentId: String) {
@@ -683,8 +702,15 @@ final class CrewModel {
         guard let url = ServerAddress.parse(text) else {
             return false
         }
-        UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
-        guard url != serverURL else { return true }
+        callHome = nil
+        moveServer(to: url)
+        return true
+    }
+
+    @discardableResult
+    private func moveServer(to url: URL, save: Bool = true, forCall: Bool = false) -> Task<Void, Never>? {
+        if save { UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey) }
+        guard url != serverURL else { return nil }
         saveDrafts(wait: true)
         serverURL = url
         saveTask?.cancel()
@@ -699,14 +725,14 @@ final class CrewModel {
         restoreDrafts(restored)
         let connection = self.connection
         let begin: Bool = started
-        Task {
-            await connection.setURL(url, pending: restored.pending)
+        let moved: Task<Void, Never> = Task {
+            await connection.setURL(url, pending: restored.pending, forCall: forCall)
             if begin {
                 await connection.start()
             }
         }
         refreshEnvironments()
-        return true
+        return moved
     }
 
     var currentEnvironment: EnvironmentChoice? {
@@ -716,6 +742,35 @@ final class CrewModel {
     func switchEnvironment(_ choice: EnvironmentChoice) {
         guard choice.id != currentEnvironment?.id else { return }
         _ = setServerURL(choice.socket.absoluteString)
+    }
+
+    private func followCall(_ target: CallServerSwitch) {
+        guard let url = ServerAddress.parse(target.socket.absoluteString) else {
+            callHome = nil
+            calls.refuseMove()
+            return
+        }
+        AppHealth.shared.crumb("call moves to another server")
+        callHome = serverURL.map { (server: $0, agentId: target.origin) }
+        if url == serverURL {
+            calls.serverChanged(url)
+        } else {
+            moveServer(to: url, save: false, forCall: true)
+        }
+        calls.chatRequest = ChatRequest(agentId: target.agentId)
+    }
+
+    private func callArrived(_ url: URL) {
+        guard url == serverURL else { return }
+        UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
+    }
+
+    private func returnFromCall() -> Task<Void, Never>? {
+        guard let home = callHome else { return nil }
+        callHome = nil
+        AppHealth.shared.crumb("call returns to its server")
+        calls.chatRequest = ChatRequest(agentId: home.agentId)
+        return moveServer(to: home.server, forCall: true)
     }
 
     func refreshEnvironments() {
@@ -729,6 +784,7 @@ final class CrewModel {
             guard (result.1 as? HTTPURLResponse)?.statusCode == 200, let choices = Environments.decode(result.0) else { return }
             guard let self, self.serverURL == serverURL, choices != self.environments else { return }
             self.environments = choices
+            self.calls.setServers(choices)
             UserDefaults.standard.set(Environments.store(choices), forKey: CrewModel.environmentsKey)
         }
     }

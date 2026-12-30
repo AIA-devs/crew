@@ -29,6 +29,7 @@ extension CallStagePhase {
         switch self {
         case .offline: return "Offline"
         case .connecting: return "Connecting…"
+        case .joining: return "Joining…"
         case .listening: return "Listening"
         case .thinking: return "Thinking"
         case .speaking: return "Speaking"
@@ -46,6 +47,7 @@ extension CallStagePhase {
         switch self {
         case .offline: return "Connection lost, reconnecting"
         case .connecting: return "Connecting to \(agentName)"
+        case .joining: return "\(agentName) is joining"
         case .listening: return "\(agentName) is listening"
         case .thinking:
             guard let label = CallStagePhase.doing(activity) else { return "\(agentName) is thinking" }
@@ -74,7 +76,7 @@ extension CallStagePhase {
         switch self {
         case .listening: return .live
         case .thinking, .speaking: return .agent
-        case .muted, .connecting: return .quiet
+        case .muted, .connecting, .joining: return .quiet
         case .offline: return .warn
         case .noMicrophone: return .alert
         }
@@ -88,7 +90,7 @@ extension CallStagePhase {
         case .muted: return .muted
         case .noMicrophone: return .noMicrophone
         case .offline: return .offline
-        case .connecting: return .connecting
+        case .connecting, .joining: return .connecting
         }
     }
 
@@ -103,7 +105,7 @@ extension CallStagePhase {
     public var figureName: String {
         switch self {
         case .offline: return "offline"
-        case .connecting: return "connecting"
+        case .connecting, .joining: return "connecting"
         case .listening: return "listening"
         case .thinking: return "thinking"
         case .speaking: return "speaking"
@@ -229,6 +231,23 @@ public struct CallCaptions: Hashable, Sendable {
         let heard = !unspoken.contains(index)
         let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return CallCaption(who: mine ? "You" : agentName, text: heard ? text : "\(text) (not heard)", mine: mine, heard: heard)
+    }
+}
+
+public enum CallClock {
+    public static func first(_ call: CallView?) -> Date? {
+        guard let call, let firstAt = call.firstAt, firstAt != call.startedAt else { return nil }
+        return CrewDate.parse(firstAt)
+    }
+
+    public static func since(_ session: CallSession, calls: [String: CallView]) -> Date? {
+        let legs: [String] = [session.callId].compactMap { $0 } + session.legs.reversed()
+        if let first = legs.lazy.compactMap({ first(calls[$0]) }).first { return first }
+        if let first = session.firstAt { return first }
+        if session.transfer != nil { return session.since }
+        guard let callId = session.callId else { return nil }
+        if let call = calls[callId], call.direction == .incoming, let started = CrewDate.parse(call.startedAt) { return started }
+        return session.since
     }
 }
 

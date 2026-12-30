@@ -1,3 +1,4 @@
+import Accessibility
 import CrewKit
 import Foundation
 import Observation
@@ -24,9 +25,9 @@ protocol CallSystem: AnyObject {
     func callsChanged()
 }
 
-private struct OutgoingCallFrame: Sendable {
-    let frame: ClientFrame
-    let binary: Data?
+private enum OutgoingCallFrame: Sendable {
+    case frame(ClientFrame, Data?)
+    case flush(AsyncStream<Void>.Continuation)
 }
 
 @MainActor
@@ -40,11 +41,13 @@ final class CallController {
     private(set) var speaker: Bool = true
     private(set) var toast: CallToast?
     private(set) var declined: Set<String> = []
+    private(set) var pending: String?
     var chatRequest: ChatRequest?
 
     @ObservationIgnored private(set) var micLevel: Double = 0
     @ObservationIgnored private var machine = CallMachine()
     private let crew: CrewConnection
+    let presentations = PresentationDisplay()
     private let engine = CallAudioEngine()
     @ObservationIgnored private var capture: CallCapture?
     @ObservationIgnored private var outgoing: AsyncStream<OutgoingCallFrame>.Continuation
@@ -56,6 +59,11 @@ final class CallController {
     @ObservationIgnored private var heldMic: Int?
     @ObservationIgnored private var declinedEarly: [String: Date] = [:]
     @ObservationIgnored weak var system: CallSystem?
+    @ObservationIgnored var onSwitchServer: ((CallServerSwitch) -> Void)?
+    @ObservationIgnored var onReturnHome: (() -> Task<Void, Never>?)?
+    @ObservationIgnored var onArrived: ((URL) -> Void)?
+    @ObservationIgnored private var announced: Date?
+    @ObservationIgnored private var departureTask: Task<Void, Never>?
 
     init(connection: CrewConnection) {
         crew = connection
@@ -64,7 +72,12 @@ final class CallController {
         machine.client = CallController.clientDescription()
         sendTask = Task {
             for await item in stream {
-                _ = await connection.sendCallFrame(item.frame, binary: item.binary)
+                switch item {
+                case .frame(let frame, let binary):
+                    _ = await connection.sendCallFrame(frame, binary: binary)
+                case .flush(let done):
+                    done.finish()
+                }
             }
         }
         engine.onBlock = { [weak self] block in
@@ -130,7 +143,9 @@ final class CallController {
             apply(machine.connection(status))
         case .frame(let frame):
             switch frame {
-            case .snapshot, .message, .call, .callPhase, .ack:
+            case .callPresentation(let change):
+                if let request = presentations.receive(change) { outgoing.yield(.frame(request, nil)) }
+            case .snapshot, .message, .call, .callPhase, .ack, .agent:
                 apply(machine.receive(frame, now: Date()))
             default:
                 break
@@ -141,7 +156,30 @@ final class CallController {
             apply(machine.stopAudio(callId: callId))
         case .moved(let callId):
             apply(machine.moved(callId: callId))
+        case .server(let url):
+            serverChanged(url)
         }
+    }
+
+    func serverChanged(_ url: URL) {
+        apply(machine.serverChanged(url, now: Date()))
+    }
+
+    func setServers(_ servers: [EnvironmentChoice]) {
+        machine.servers = servers
+    }
+
+    func setSocket(_ url: URL?) {
+        machine.socket = url
+    }
+
+    func press(_ tile: RoomTile) {
+        guard tile.press else { return }
+        apply(machine.press(key: tile.key, name: tile.name, to: tile.to, now: Date()))
+    }
+
+    func refuseMove() {
+        apply(machine.refuseMove(now: Date()))
     }
 
     func start(agentId: String) {
@@ -174,7 +212,7 @@ final class CallController {
     }
 
     func end() {
-        if let callId = session?.callId, system?.requestEnd(callId) == true { return }
+        if let callId = session?.callId ?? session?.legs.last, system?.requestEnd(callId) == true { return }
         apply(machine.hangUp(now: Date()))
     }
 
@@ -186,7 +224,7 @@ final class CallController {
 
     func toggleMute() {
         guard let session else { return }
-        if let callId = session.callId, system?.requestMute(callId, muted: !session.muted) == true { return }
+        if let callId = session.callId ?? session.legs.last, system?.requestMute(callId, muted: !session.muted) == true { return }
         systemMuted(!session.muted)
     }
 
@@ -206,7 +244,7 @@ final class CallController {
     }
 
     func systemEnded(callId: String) {
-        guard session?.callId == callId else { return }
+        guard let session, session.callId == callId || session.legs.contains(callId) else { return }
         apply(machine.hangUp(now: Date()))
     }
 
@@ -269,14 +307,26 @@ final class CallController {
         toast = nil
     }
 
+    func controlPresentation(_ action: PresentationAction, for presentation: LivePresentation) {
+        guard let request = presentations.control(action, for: presentation) else { return }
+        outgoing.yield(.frame(request, nil))
+    }
+
     private func apply(_ effects: [CallEffect]) {
+        var target: CallServerSwitch?
+        var home: Task<Void, Never>?
+        var arrived: URL?
         for effect in effects {
             switch effect {
             case .send(let frame, let binary):
-                outgoing.yield(OutgoingCallFrame(frame: frame, binary: binary))
+                outgoing.yield(.frame(frame, binary))
             case .sendVoice(let agentId, let mime, let data):
                 let crew = self.crew
-                Task { _ = await crew.sendVoice(agentId: agentId, mime: mime, data: data) }
+                let returned: Task<Void, Never>? = home
+                Task {
+                    await returned?.value
+                    _ = await crew.sendVoice(agentId: agentId, mime: mime, data: data)
+                }
             case .openMic(let token):
                 openMic(token)
             case .closeMic:
@@ -303,14 +353,56 @@ final class CallController {
                 TonePlayer.shared.playEndTone()
             case .playCue(let cue):
                 engine.playCue(cue)
+            case .nextLeg:
+                engine.nextLeg()
+            case .switchServer(let next):
+                target = next
+            case .returnHome:
+                home = returnHome()
+            case .awaitDeparture(let deadline):
+                awaitDeparture(deadline)
+            case .arrived(let url):
+                arrived = url
+            case .clearToast(let text):
+                if toast?.text == text { toast = nil }
             }
         }
         sync()
+        if let arrived { onArrived?(arrived) }
+        if let target { onSwitchServer?(target) }
+    }
+
+    private func returnHome() -> Task<Void, Never> {
+        departureTask?.cancel()
+        departureTask = nil
+        let (sent, done) = AsyncStream.makeStream(of: Void.self)
+        outgoing.yield(.flush(done))
+        return Task { [weak self] in
+            for await _ in sent {}
+            await self?.onReturnHome?()?.value
+        }
+    }
+
+    private func awaitDeparture(_ deadline: Date) {
+        departureTask?.cancel()
+        departureTask = Task { [weak self] in
+            let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow) + 0.05
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.apply(self.machine.departureDue(now: Date()))
+        }
     }
 
     private func sync() {
         let wasActive = session != nil
         if session != machine.session { session = machine.session }
+        if let request = presentations.bind(machine.presentationRoute) { outgoing.yield(.frame(request, nil)) }
+        if let transfer = machine.session?.transfer, let shown = transfer.shownAt, shown != announced {
+            announced = shown
+            AccessibilityNotification.Announcement(transfer.spoken).post()
+        }
+        let pressed: String? = machine.press?.key
+        if pressed != pending { pending = pressed }
         if phase != machine.phase { phase = machine.phase }
         let ring = machine.ringing
         if ring != ringing { ringing = ring }

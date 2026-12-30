@@ -1,0 +1,195 @@
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
+import { WebSocket, WebSocketServer } from "ws";
+import { AGENT_ID, type Environment } from "../config.ts";
+import { UserError } from "../errors.ts";
+import { PresentationStream } from "../presentation/stream.ts";
+import { validPresentation } from "../presentation/protocol.ts";
+import { PEER_HEADER, type PeerChecker } from "../peerKey.ts";
+import type { GuestRequest, Output } from "./floor.ts";
+import type { RoomSeat } from "./room.ts";
+
+export type Sink = (version: number, output: Output) => void;
+export type Port = { seat: RoomSeat; request(version: number, input: GuestRequest): Promise<void>; close(): void };
+type Open = (id: string, send: Sink, caller: string) => Port;
+type Options = { simulated: boolean; own: string | null; servers: readonly Environment[]; peer: PeerChecker | null; open: Open };
+const HEADER = "x-crew-floor";
+const MAX = 12 * 1024 * 1024;
+const WAIT = 5000;
+const unavailable = () => new UserError("The bird is unavailable. Please try again.", 503);
+
+function send(socket: WebSocket, payload: object): void {
+  if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > MAX) throw unavailable();
+  socket.send(JSON.stringify(payload));
+}
+
+function loopback(address: string | undefined): boolean {
+  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+
+function valid(input: GuestRequest): boolean {
+  if (!input || typeof input !== "object") return false;
+  switch (input.type) {
+    case "reserve": case "hear": case "cut": case "quiet": case "leave": return true;
+    case "invited": return typeof input.id === "string" && typeof input.result === "string" && input.result.length <= 500;
+    case "assign": return typeof input.text === "string" && input.text.length <= 8000 && typeof input.taskId === "string" && /^[\w-]{1,100}$/.test(input.taskId);
+    case "words": return typeof input.id === "string" && input.id.length <= 150 && typeof input.text === "string" && input.text.length < 64000 && (input.language == null || /^[\w-]{1,24}$/.test(input.language)) && typeof input.first === "boolean";
+    case "present": return input.frame?.t === "call.present";
+    default: return false;
+  }
+}
+
+function validOutput(output: Output): boolean {
+  if (!output || typeof output !== "object") return false;
+  switch (output.type) {
+    case "stop": case "left": case "hand": return true;
+    case "invite": return typeof output.id === "string" && output.id.length < 80 && typeof output.input?.target === "string" && AGENT_ID.test(output.input.target) &&
+      (output.input.text === undefined || typeof output.input.text === "string" && output.input.text.length <= 8000) &&
+      (output.input.taskId === undefined || typeof output.input.taskId === "string" && /^[\w-]{1,100}$/.test(output.input.taskId));
+    case "phase": return ["speaking", "thinking", "listening"].includes(output.phase);
+    case "line": return Number.isSafeInteger(output.index) && typeof output.line?.text === "string" && output.line.text.length <= 64000 && ["andrei", "agent"].includes(output.line.who);
+    case "audio": return typeof output.data === "string" && typeof output.mime === "string" && output.mime.startsWith("audio/") && (!output.words || typeof output.words === "string") && Number.isSafeInteger(output.item);
+    case "presentation": return validPresentation(output.frame);
+    case "error": return typeof output.message === "string" && output.message.length < 500;
+    default: return false;
+  }
+}
+
+export class FloorWire {
+  private readonly options: Options;
+  private readonly sockets = new Set<WebSocket>();
+  private readonly server = new WebSocketServer({ noServer: true, maxPayload: MAX });
+  constructor(options: Options) { this.options = options; }
+
+  private track(socket: WebSocket): void {
+    this.sockets.add(socket);
+    let responsive = true;
+    const pulse = setInterval(() => {
+      if (!responsive) return socket.terminate();
+      if (socket.readyState === WebSocket.OPEN) {
+        responsive = false;
+        socket.ping();
+      }
+    }, 10000);
+    pulse.unref();
+    socket.on("pong", () => { responsive = true; });
+    socket.on("error", () => socket.terminate());
+    socket.once("close", () => {
+      clearInterval(pulse);
+      this.sockets.delete(socket);
+    });
+  }
+
+  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
+    const header = req.headers[HEADER];
+    if (header === undefined) return false;
+    const { own, servers, peer } = this.options;
+    const value = typeof header === "string" ? header : "";
+    const [from, agentId] = new URLSearchParams(value).getAll("id");
+    const signature = req.headers[PEER_HEADER];
+    const signed = peer && own && typeof signature === "string" && peer.verify(signature, "GET", "/ws", own, value) === "ok";
+    const simulated = this.options.simulated && !peer && loopback(req.socket.remoteAddress) && !req.headers.forwarded && !req.headers["x-forwarded-for"] && [own, from].every((id) => {
+      const match = servers.find((item) => item.name === id);
+      return match && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(match.url).hostname);
+    });
+    if (!own || req.headers.origin || !from || !agentId || from === own || !servers.some((env) => env.name === from) || !AGENT_ID.test(agentId) || !(signed || simulated)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return true;
+    }
+    this.server.handleUpgrade(req, socket, head, (client) => {
+      this.track(client);
+      try {
+        const stream = new PresentationStream();
+        const port = this.options.open(agentId, (version, output) => {
+          if (output.type === "presentation") {
+            stream.send(agentId, client, output.frame, () => true, { version, output });
+            return;
+          }
+          try { send(client, { version, output }); } catch { client.terminate(); }
+        }, from);
+        client.once("close", () => { stream.clear(agentId); port.close(); });
+        send(client, { seat: port.seat });
+        client.on("message", (data) => {
+          const handle = async () => {
+            const { n, version, input } = JSON.parse(data.toString());
+            if (!Number.isSafeInteger(n) || !Number.isSafeInteger(version) || !valid(input)) return client.terminate();
+            if (input.type === "leave" || input.type === "reserve") stream.clear(agentId);
+            try {
+              await port.request(version, input);
+              send(client, { ack: n });
+            } catch (error) {
+              send(client, { ack: n, error: error instanceof UserError ? error.message : unavailable().message });
+            }
+          };
+          void handle().catch(() => client.terminate());
+        });
+      } catch {
+        client.close();
+      }
+    });
+    return true;
+  }
+
+  connect(env: Environment, agentId: string, emit: Sink, onDrop: () => void): Promise<Port> {
+    const { peer, own } = this.options;
+    const url = new URL("/ws", env.url);
+    if (!own || (!peer && !(this.options.simulated && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) throw new UserError("Set the Crew peer key on both servers to connect this bird.", 503);
+    if (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) throw new UserError("Use HTTPS to connect this bird.", 503);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const value = new URLSearchParams([["id", own], ["id", agentId]]).toString();
+    const headers = { [HEADER]: value, ...(peer ? { [PEER_HEADER]: peer.sign("GET", "/ws", env.name, value) } : {}) };
+    return new Promise<Port>((resolve, reject) => {
+      const socket = new WebSocket(url, { headers, handshakeTimeout: WAIT, maxPayload: MAX, perMessageDeflate: false });
+      this.track(socket);
+      let active = false;
+      let serial = 0;
+      const pending = new Map<number, { version: number; done(error?: string): void }>();
+      const opening = setTimeout(() => socket.terminate(), WAIT);
+      socket.once("close", () => {
+        clearTimeout(opening);
+        reject(unavailable());
+        for (const entry of pending.values()) entry.done(unavailable().message);
+        if (active) onDrop();
+      });
+      socket.on("message", (data) => {
+        try {
+          const { seat, version, output, ack, error } = JSON.parse(data.toString());
+          if (!active && seat?.agentId === agentId && typeof seat.name === "string") {
+            clearTimeout(opening);
+            active = true;
+            resolve({
+              seat: { agentId, name: seat.name.slice(0, 60), environment: env, task: null, look: typeof seat.look === "string" ? seat.look.slice(0, 160) : null, state: "left", leftAt: null },
+              request: (floor, input) => new Promise<void>((ok, fail) => {
+                if (input.type === "leave") for (const entry of pending.values()) {
+                  if (entry.version === floor) entry.done();
+                }
+                const n = ++serial;
+                const timer = setTimeout(() => {
+                  pending.delete(n);
+                  fail(unavailable());
+                  socket.terminate();
+                }, WAIT);
+                const finish = (why?: string) => {
+                  clearTimeout(timer);
+                  pending.delete(n);
+                  if (why) fail(new UserError(why, 409));
+                  else ok();
+                };
+                pending.set(n, { version: floor, done: finish });
+                try { send(socket, { n, version: floor, input }); } catch { finish(unavailable().message); }
+              }),
+              close() { active = false; socket.close(); },
+            });
+          } else if (active && typeof ack === "number") pending.get(ack)?.done(error);
+          else if (active && Number.isSafeInteger(version) && validOutput(output)) emit(version, output);
+          else socket.terminate();
+        } catch { socket.terminate(); }
+      });
+    });
+  }
+
+  close(): void {
+    for (const socket of this.sockets) socket.terminate();
+    this.server.close();
+  }
+}

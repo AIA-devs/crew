@@ -1,0 +1,20 @@
+[
+  {"id": "vasilisa", "name": "Vasilisa", "gender": "female", "description": "Speechify · Russian"},
+  {"id": "darina", "name": "Darina", "gender": "female", "description": "Speechify · Russian"},
+  {"id": "ekaterina", "name": "Ekaterina", "gender": "female", "description": "Speechify · Russian"},
+  {"id": "irina", "name": "Irina", "gender": "female", "description": "Speechify · Russian"},
+  {"id": "olga", "name": "Olga", "gender": "female", "description": "Speechify · Russian"},
+  {"id": "ksenia", "name": "Ksenia", "gender": "female", "description": "Speechify · Russian"},
+  {"id": "tikhon", "name": "Vladimir", "gender": "male", "description": "Speechify · Russian"},
+  {"id": "savva", "name": "Aleksey", "gender": "male", "description": "Speechify · Russian"},
+  {"id": "alexei", "name": "Alexei", "gender": "male", "description": "Speechify · Russian"},
+  {"id": "andrey", "name": "Andrey", "gender": "male", "description": "Speechify · Russian"},
+  {"id": "egor", "name": "Egor", "gender": "male", "description": "Speechify · Russian"},
+  {"id": "mikhail", "name": "Mikhail", "gender": "male", "description": "Speechify · Russian"},
+  {"id": "geffen_32", "name": "Geffen", "gender": "female", "description": "Speechify · American English"},
+  {"id": "harper_32", "name": "Harper", "gender": "female", "description": "Speechify · American English"},
+  {"id": "alicia", "name": "Alicia", "gender": "female", "description": "Speechify · American English"},
+  {"id": "wyatt_32", "name": "Wyatt", "gender": "male", "description": "Speechify · American English"},
+  {"id": "alfonso", "name": "Alfonso", "gender": "male", "description": "Speechify · American English"},
+  {"id": "carter", "name": "Carter", "gender": "male", "description": "Speechify · American English"}
+]

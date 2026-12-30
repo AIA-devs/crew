@@ -16,6 +16,7 @@ export type SubView = {
   task?: string | null;
   linked?: boolean;
   waiting?: "secret" | "approval" | "question" | "link";
+  callable?: boolean;
 };
 
 export type ActivityKind = "thinking" | "agents" | "web" | "memory" | "tools";
@@ -90,9 +91,34 @@ export type VoiceView = {
 
 export type CallStatus = "ringing" | "active" | "ended" | "missed" | "declined";
 
-export type TranscriptLine = { who: "andrei" | "agent"; text: string; at: string };
+export type TranscriptLine = { who: "andrei" | "agent"; text: string; at: string; speaker?: RoomSeat; utteranceId?: string; floorVersion?: number };
+
+export type CallEnvironment = { name: string; url: string };
+
+export type CallPeer = { agentId: string; name: string; callId?: string; environment?: CallEnvironment; ticket?: string; look?: string | null };
+
+export type CallOrigin = CallPeer & { note: string | null };
+
+export type RoomSeat = {
+  agentId: string;
+  name: string;
+  look: string | null;
+  environment: CallEnvironment | null;
+  task: { threadId: string; title: string } | null;
+  state: "here" | "left";
+  leftAt: number | null;
+  handRaised?: boolean;
+  handOrder?: number;
+};
+
+export type MeetingScope = { kind: "server" | "project"; name: string; environment: string | null; agentId: string | null; agentName: string | null; error?: string; local?: boolean };
+
+export type MeetingFloor = { scopes?: MeetingScope[]; roomId: string; pendingVersion?: number; utteranceId?: string; revision: number; floorVersion: number; activeSpeaker: RoomSeat; pendingSpeaker: RoomSeat | null; participants: RoomSeat[] };
+
+export type SwitchTo = { agentId: string } | { environment: string; agentId?: string } | { threadId: string };
 
 export type CallView = {
+  floor?: MeetingFloor;
   id: string;
   agentId: string;
   direction: "in" | "out";
@@ -101,6 +127,10 @@ export type CallView = {
   startedAt: string;
   endedAt: string | null;
   transcript: TranscriptLine[];
+  from?: CallOrigin;
+  to?: CallPeer;
+  room?: RoomSeat[];
+  firstAt?: string;
 };
 
 export type ReplyRef = { id: number; role: "andrei" | "agent"; text: string; via?: "voice" };
@@ -125,6 +155,7 @@ export type QuestionBody = {
 };
 
 export type CallBody = {
+  floor?: MeetingFloor;
   callId: string;
   direction: "in" | "out";
   status: CallStatus;
@@ -132,6 +163,10 @@ export type CallBody = {
   startedAt: string;
   endedAt?: string | null;
   transcript?: TranscriptLine[];
+  from?: CallOrigin;
+  to?: CallPeer;
+  room?: RoomSeat[];
+  firstAt?: string;
 };
 
 export type T3Request = { kind: "user_input" | "command" | "link" | string; link: string; requestId?: string };
@@ -241,6 +276,7 @@ export type MemorySection = { key: MemorySectionKey; title: string; file: string
 export type MemoryView = { agentId: string; sections: MemorySection[]; updatedAt: string | null };
 
 export type ServerFrame =
+  | import("./presentation.ts").PresentationFrame
   | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState; inbox?: InboxItem[]; todos?: TodoItem[]; usage?: UsageMeter[]; archived?: ArchivedAgent[]; newAgent?: NewAgentInfo }
   | { t: "agent.result"; nonce: string; ok: boolean; agentId?: string; error?: string }
   | { t: "agent.removed"; agentId: string }
@@ -256,7 +292,7 @@ export type ServerFrame =
   | { t: "message"; message: Message }
   | { t: "call"; call: CallView }
   | { t: "call.phase"; callId: string; phase: Phase }
-  | { t: "call.audio"; callId: string; seq: number; mime: string; kind?: string }
+  | { t: "call.audio"; callId: string; seq: number; item?: number; mime: string; kind?: string; speaker?: RoomSeat; floorVersion?: number }
   | { t: "call.stopAudio"; callId: string }
   | { t: "call.moved"; callId: string }
   | { t: "banner"; level: "info" | "error"; text: string }
@@ -270,18 +306,22 @@ export type PresenceWhy = "hidden" | "idle";
 export type Presence = { visible: boolean; agentId: string | null; why?: PresenceWhy };
 
 export type ClientFrame =
+  | import("./presentation.ts").PresentationControl
   | { t: "send"; agentId: string; text: string; clientId: string; replyTo?: number; attachments?: string[] }
   | { t: "answer"; agentId: string; questionId: string; value: string; clientId: string }
   | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string; replyTo?: number; attachments?: string[] }
-  | { t: "call.start"; agentId: string; clientId?: string }
-  | { t: "call.text"; agentId: string; callId: string; text: string; clientId: string }
-  | { t: "call.accept"; callId: string }
+  | { t: "call.start"; meeting?: boolean; agentId: string; clientId?: string; ticket?: string }
+  | { t: "call.text"; floorVersion?: number; agentId: string; callId: string; text: string; clientId: string }
+  | { t: "call.accept"; meeting?: boolean; callId: string }
   | { t: "call.decline"; callId: string }
   | { t: "call.end"; callId: string }
-  | { t: "call.utterance"; callId: string; mime: string; stream?: string }
-  | { t: "call.stream"; callId: string; stream: string }
-  | { t: "call.bargein"; callId: string }
-  | { t: "call.hearing"; callId: string }
+  | { t: "call.switch"; callId: string; to: SwitchTo; clientId: string }
+  | { t: "call.utterance"; floorVersion?: number; callId: string; mime: string; stream?: string }
+  | { t: "call.stream"; floorVersion?: number; callId: string; stream: string }
+  | { t: "call.muted"; callId: string }
+  | { t: "call.bargein"; callId: string; stream?: string }
+  | { t: "call.hearing"; callId: string; stream?: string }
+  | { t: "call.quiet"; callId: string; stream?: string }
   | { t: "call.diag"; agentId: string; callId: string; event: string; detail: string }
   | { t: "diag"; agentId: string; event: string; detail: string }
   | { t: "read"; agentId: string }

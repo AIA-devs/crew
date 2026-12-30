@@ -80,7 +80,7 @@ final class DeskSession {
                     sendPresence()
                 }
             }
-        case .audio, .stopAudio, .moved:
+        case .audio, .stopAudio, .moved, .server:
             break
         }
     }

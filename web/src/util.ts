@@ -22,6 +22,15 @@ export function count(n: number, one: string, many = `${one}s`): string {
 
 export type Dot = "wait" | "work" | "quiet" | "call" | "error" | "refresh";
 
+export const DOT_LABEL: Record<Dot, string> = {
+  wait: "waiting for you",
+  work: "working",
+  quiet: "idle",
+  call: "in a call",
+  error: "error",
+  refresh: "refreshing memory"
+};
+
 export function agentDot(a: AgentView, inCall: boolean): Dot {
   if (inCall) return "call";
   switch (a.status) {

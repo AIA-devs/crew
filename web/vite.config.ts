@@ -90,6 +90,6 @@ export default defineConfig({
   worker: { format: "es", rollupOptions: { output: { assetFileNames: vadAssetNames } } },
   server: {
     port: 5183,
-    proxy: { "/ws": { target: "ws://127.0.0.1:4831", ws: true }, "/api": "http://127.0.0.1:4831" }
+    proxy: { "/sheet.html": "http://127.0.0.1:4831", "/ws": { target: "ws://127.0.0.1:4831", ws: true }, "/api": "http://127.0.0.1:4831" }
   }
 });

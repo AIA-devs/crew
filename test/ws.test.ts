@@ -78,6 +78,34 @@ describe("WebSocket protocol", () => {
     return { alpha, client };
   }
 
+  test("shutdown waits for the last recording even if its socket has disconnected", async () => {
+    const { client } = await connect();
+    const call = app.stub.start("alpha");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started = false;
+    let delivered = false;
+    app.stub.utterance = async () => {
+      started = true;
+      await gate;
+      delivered = true;
+    };
+    client.send({ t: "call.utterance", callId: call.id }, Buffer.from("last phrase"));
+    await waitFor(() => started);
+    client.close();
+    await waitFor(() => client.closed);
+    let drained = false;
+    const closing = app.ws.close().then(() => { drained = true; });
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(drained, false);
+    } finally {
+      release();
+      await closing;
+    }
+    assert.ok(delivered);
+  });
+
   test("snapshot on connect has every agent view and its messages", async () => {
     const { client } = await connect();
     const snapshot = client.frames[0]!;

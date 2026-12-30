@@ -8,12 +8,16 @@ import { fileURLToPath } from "node:url";
 import { Actions, type CallControl, normalizeCallText } from "./actions.ts";
 import { Agents } from "./agents.ts";
 import { Api } from "./api.ts";
+import { Catalog } from "./presentation/catalog.ts";
+import { PresentationService } from "./presentation/service.ts";
 import { Chat } from "./chat.ts";
 import { type AgentConfig, applyEnvFile, type Config, FALLBACK_LEFT_DEFAULT, loadAgents, loadAppAgents, loadConfig, validSpeechRate } from "./config.ts";
-import { errorText } from "./errors.ts";
+import { Directory, localSource } from "./directory.ts";
+import { errorText, UserError } from "./errors.ts";
 import { Files } from "./files.ts";
 import { Transcripts } from "./transcripts.ts";
-import { createHttpServer, webBundle } from "./http.ts";
+import { createHttpServer, webBundle, wsHostsLine } from "./http.ts";
+import { ownAddress } from "./peerRequest.ts";
 import { Memory } from "./memory.ts";
 import { MemoryCommands } from "./memoryCommands.ts";
 import { MemoryKeeper } from "./memoryKeeper.ts";
@@ -25,6 +29,8 @@ import { Push, type PushSender } from "./push/push.ts";
 import { type GitRun, Roster } from "./roster.ts";
 import { type FilePolicy, policyFromConfig } from "./serverFiles.ts";
 import { Peers } from "./peers.ts";
+import { PeerKey, peerKeyLine, peerKeyOpen, readPeerKey } from "./peerKey.ts";
+import { Projects } from "./projects.ts";
 import { type CheckRunner, Scheduler } from "./schedules.ts";
 import { Shares } from "./shares.ts";
 import { Store } from "./store.ts";
@@ -33,6 +39,7 @@ import { gitHead, Subagents } from "./subagents.ts";
 import { type CallHooks, Supervisor } from "./supervisor.ts";
 import { HeldQueue } from "./held.ts";
 import { Settler } from "./settler.ts";
+import { Transfers } from "./transfers.ts";
 import { TreeSource } from "./tree.ts";
 import { type CloseWorktree, closeWorktree } from "./worktrees.ts";
 import { Sleep } from "./sleep.ts";
@@ -47,8 +54,11 @@ import { Limits } from "./limits.ts";
 import { LoginAlarm } from "./loginAlarm.ts";
 import { isLoginText, type LoginAccount, Logins } from "./logins.ts";
 import { Fallback } from "./fallback.ts";
+import { localScopes } from "./voice/scopes.ts";
+import { Meetings } from "./voice/meeting.ts";
 import { CallManager } from "./voice/call.ts";
-import { readElevenLabsKey } from "./voice/key.ts";
+import { lookFromKey, lookKey } from "../web/src/brand/bird.ts";
+import { readElevenLabsKey, readSpeechifyKey } from "./voice/key.ts";
 import { createVoiceProvider, type VoiceProvider } from "./voice/provider.ts";
 import { loadVoices, previewLanguage, type Voice, voicePreview, voiceViews } from "./voice/voices.ts";
 import { FfmpegTools, type VideoTools } from "./video.ts";
@@ -68,6 +78,7 @@ export type AppOverrides = {
   tempRoot?: string;
   randomSuffix?: () => string;
   clock?: () => Date;
+  uptime?: () => number;
   agents?: AgentConfig[];
   voices?: Voice[];
   random?: () => number;
@@ -81,6 +92,7 @@ export type AppOverrides = {
   treePollMs?: number;
   videoTools?: VideoTools | null;
   diskFree?: (dir: string) => number;
+  fetch?: typeof fetch;
 };
 
 export type App = {
@@ -121,6 +133,12 @@ export type App = {
   commands: MemoryCommands;
   peers: Peers;
   tree: TreeSource;
+  meeting: Meetings;
+  transfers: Transfers;
+  directory: Directory;
+  projects: Projects;
+  peerKeyOff: string | null;
+  peerKeyLine: string;
   token: string;
   listen(): Promise<number>;
   start(): void;
@@ -141,7 +159,7 @@ function cut(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-const SILENT_HEADERS = ["[Crew · profile]", "[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · call starting]"];
+const SILENT_HEADERS = ["[Crew · profile]", "[Crew · checkpoint]", "[Crew · prepare for context refresh]", "[Crew · keepalive]", "[Crew · call starting]", "[Crew · he switched to"];
 const SILENT_OWNER_HEADERS = ["call ended]", "declined the call]", "missed the call]"];
 const STAMP_FIELD = / · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2}\]$/;
 
@@ -256,6 +274,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   let subs: Subagents | null = null;
   let schedules: Scheduler | null = null;
   let peers: Peers | null = null;
+  let transfers: Transfers | null = null;
+  let directory: Directory | null = null;
   const voices = overrides.voices ?? catalogue(cfg, store);
   const speechRateNow = () => validSpeechRate(store.setting("speechRate")) ?? cfg.speechRate;
   const setSpeechRate = (value: unknown) => {
@@ -328,7 +348,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       const call = calls?.activeCall(agentId);
       return call?.status === "active" && (callId === undefined || call.id === callId);
     },
-    callTook: (callId, runId, resentFrom, busy) => calls?.agentTook?.(callId, runId, resentFrom, busy),
+    callTook: (callId, runId, resentFrom, busy, version) => calls?.agentTook?.(callId, runId, resentFrom, busy, version),
     callQuiet: (agentId) => {
       const call = calls?.activeCall(agentId);
       return call?.status === "active" && calls?.quiet?.(agentId) ? call.id : null;
@@ -338,6 +358,8 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
     scheduleLines: (agentId) => schedules?.lines(agentId) ?? [],
     peerLines: (agentId) => peers?.lines(agentId) ?? { agents: [], conversations: [] },
+    serverLines: () => directory?.bootstrapLines() ?? [],
+    serversReady: () => directory?.ready() ?? Promise.resolve(),
     sleep: () => sleep.state(),
     voices,
     random: overrides.random,
@@ -378,10 +400,18 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   if (overrides.voice) voice = overrides.voice;
   else {
     try {
-      voice = createVoiceProvider({ mode: cfg.voiceMode, voiceId: cfg.voiceId, ttsModel: cfg.ttsModel, fallbackModel: cfg.ttsFallbackModel, sttModel: cfg.sttModel, sttLiveModel: cfg.sttLiveModel, home: cfg.home, keyFile: cfg.elevenLabsKeyFile });
-      if (cfg.voiceMode === "elevenlabs" && !readElevenLabsKey(cfg.elevenLabsKeyFile)) {
+      voice = createVoiceProvider({
+        mode: cfg.voiceMode, voiceId: cfg.voiceId, ttsModel: cfg.ttsModel, fallbackModel: cfg.ttsFallbackModel,
+        sttModel: cfg.sttModel, sttLiveModel: cfg.sttLiveModel, home: cfg.home,
+        keyFile: cfg.elevenLabsKeyFile, speechifyKeyFile: cfg.speechifyKeyFile,
+      });
+      if (cfg.voiceMode !== "fake" && !readElevenLabsKey(cfg.elevenLabsKeyFile)) {
         store.addEvent("voice-unavailable", null, { error: "ElevenLabs key not found" });
-        banner("voice-key", "error", TEXT.voiceKeyMissing);
+        banner("voice-key", "error", cfg.voiceMode === "speechify" ? TEXT.transcriptionKeyMissing : TEXT.voiceKeyMissing);
+      }
+      if (cfg.voiceMode === "speechify" && !readSpeechifyKey(cfg.speechifyKeyFile)) {
+        store.addEvent("voice-unavailable", null, { error: "Speechify key not found" });
+        banner("speechify-key", "error", TEXT.speechifyKeyMissing);
       }
     } catch (error) {
       store.addEvent("voice-unavailable", null, { error: errorText(error) });
@@ -398,17 +428,21 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   });
   const memory = new Memory({ store, clock, dir: (agentId) => agents.memoryDir(agentId), has: (agentId) => agents.has(agentId), log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail) });
   let ws: WsServer | null = null;
-  const actions = new Actions({ store, files, transcripts, chat, agents, voice: () => voice, calls: () => calls!, clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how), memory, memoryChanged: (agentId) => ws?.memoryChanged(agentId) });
+  const actions = new Actions({ store, files, transcripts, chat, agents, voice: () => voice, calls: () => (transfers ? transfers.ticketed(calls!) : calls!), clock, onChange: pushAgent, broadcast, wake: (how) => sleep.wake(how), memory, memoryChanged: (agentId) => ws?.memoryChanged(agentId) });
   const shares = new Shares(cfg.home, { store, files, actions, clock, log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail) });
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
-    sendToAgent: async (agentId, text, source, callId) => {
-      const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId });
+    sendToAgent: async (agentId, text, source, callId, opts) => {
+      const floorVersion = calls?.floorVersion?.(callId);
+      const payload = { ...(opts?.steer ? { steer: true } : {}), ...(floorVersion ? { floorVersion } : {}) };
+      const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId, payload });
       if (!result.ok) throw new Error(result.error);
       return { merged: result.merged === true, runId: result.runId, into: result.into ?? null, busy: result.busy === true || result.queued, queued: result.queued };
     },
     agentBusy: (agentId) => agents.working(agentId),
+    turnSent: (agentId, callId) => agents.turnSent(agentId, callId),
+    withdrawTurn: (agentId, callId) => agents.withdrawTurn(agentId, callId),
     saveCall: (call) => actions.saveCall(call),
     postMissedReason: (agentId, reason) => actions.postMissedReason(agentId, reason),
     broadcast,
@@ -426,6 +460,18 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     online: (callId) => ws?.online(callId) ?? Promise.resolve(false),
     speechRate: speechRateNow,
     log: (kind, agentId, detail) => store.addEvent(kind, agentId, detail),
+    agentName: (agentId) => agents.displayName(agentId),
+    moveClient: (fromCallId, toCallId) => hub.moveCall(fromCallId, toCallId),
+    flushEarly: (agentId) => supervisor?.flushEarly(agentId),
+    notice: (agentId, text) => void chat.notice(agentId, text),
+    seatOf: (agentId) => {
+      const config = agents.has(agentId) ? agents.config(agentId) : null;
+      const key = store.agent(agentId)?.look ?? (config?.baseLook ? lookKey(config.baseLook) : null);
+      const threadId = config?.sourceThreadId ?? null;
+      return { look: lookFromKey(key) ? key : null, task: threadId ? { threadId, title: t3.thread(threadId)?.title ?? "" } : null };
+    },
+    environment: cfg.environments.find((env) => env.name === cfg.environmentName) ?? null,
+    switchCall: (callId, to, note, ready) => transfers!.switchCall(callId, to, note, ready),
   };
   const loginAlarm = new LoginAlarm({ logins, store, chat, agents, clock, calls: () => calls!, voice: () => voice, home: cfg.home, accounts: () => claudeAccounts() ?? [fallback.account(CLAUDE_DRIVER)], banner: (text) => banner("login", "error", text) });
   calls = overrides.calls ? overrides.calls(callDeps) : new CallManager(callDeps);
@@ -474,7 +520,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     readCredentials: overrides.readCredentials ?? (cfg.usageFake ? () => FAKE_CLAUDE_CREDENTIALS : undefined),
     now: () => clock().getTime(),
   });
-  supervisor = new Supervisor({ cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, held, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at), limits, fallback, logins, loginAlarm });
+  supervisor = new Supervisor({ taskReady: (id, taskId) => calls instanceof CallManager && !!calls.meeting?.ready(id, taskId), cfg, store, t3, agents, chat, clock, calls: () => calls!, broadcast, banner, subs, settler, held, prompts, pullRequests, wake: (how, at) => sleep.wake(how, at), limits, fallback, logins, loginAlarm, callable: (threadId) => transfers?.callable(threadId) ?? false });
   limits.refreshBanner();
   chat.onAgentChange = pushAgent;
   const watchdog = new Watchdog({ cfg, store, t3, agents, supervisor, clock, banner, limits });
@@ -484,6 +530,10 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       store.addEvent(kind, agentId, detail);
     } catch {}
   };
+  const peerFile = readPeerKey(cfg.peerKeyFile);
+  const peer = peerFile.key ? new PeerKey(peerFile.key, { now: () => clock().getTime(), uptime: overrides.uptime }) : null;
+  if (peerFile.problem && cfg.environments.some((env) => env.name !== cfg.environmentName)) log("peer-key-off", null, { reason: peerFile.problem, file: cfg.peerKeyFile });
+  if (peerFile.key && peerKeyOpen(peerFile)) log("peer-key-mode", null, { file: cfg.peerKeyFile, mode: `0${(peerFile.mode & 0o777).toString(8)}` });
   push = new Push({
     cfg,
     store,
@@ -522,6 +572,106 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     notice: (agentId, text) => void chat.notice(agentId, text),
     git: overrides.git,
   });
+  transfers = new Transfers({
+    environments: cfg.environments,
+    environmentName: cfg.environmentName,
+    frontAgent: cfg.frontAgent,
+    allowedOrigins: cfg.allowedOrigins,
+    calls: () => calls!,
+    agents,
+    resolve: (from, target) => peers!.resolve(from, target),
+    subThread: (agentId, ref) => subs!.resolve(agentId, ref).thread_id,
+    store,
+    t3,
+    voiceChatFor: (creatorId, threadId) => roster.voiceChatFor(creatorId, threadId),
+    post: (agentId, body) => void chat.post(agentId, "system", "notice", body),
+    log: (kind, agentId, detail) => log(kind, agentId, detail),
+    fetch: overrides.fetch,
+    peer,
+  });
+  transfers.checkFront();
+  const known = transfers;
+  directory = new Directory({
+    scopes: () => localScopes(cfg.environmentName, known.front(), cfg.frontAgent, cfg.projectOrchestrators ?? "", agents.list, (id) => agents.displayName(id)),
+    environments: cfg.environments,
+    environmentName: cfg.environmentName,
+    source: localSource({
+      views: () =>
+        agents.list.flatMap((agent) => {
+          try {
+            const view = supervisor!.agentView(agent.id);
+            return [{ id: agent.id, name: view.name, status: view.status }];
+          } catch {
+            return [];
+          }
+        }),
+      front: () => known.front(),
+      about: (agentId) => agents.areaSummary(agentId),
+      sourceThread: (agentId) => (agents.has(agentId) ? (agents.config(agentId).sourceThreadId ?? null) : null),
+      threadTitle: (threadId) => t3.thread(threadId)?.title ?? null,
+      inCall: (agentId) => {
+        const status = calls?.activeCall(agentId)?.status;
+        return status === "active" || status === "ringing";
+      },
+      subagents: (agentId) => store.subs(agentId).filter((sub) => sub.state === "active" || sub.state === "queued").map((sub) => ({ id: sub.thread_id, title: sub.title, task: sub.task, status: subs!.statusOf(sub) })),
+    }),
+    fetch: overrides.fetch,
+    log: (kind, detail) => log(kind, null, detail),
+    peer,
+  });
+  directory.scopes();
+  const meeting = new Meetings({
+    calls: calls as CallManager, simulated: cfg.t3Mode === "fake" && cfg.voiceMode === "fake", directory, servers: cfg.environments, own: cfg.environmentName, peer,
+    agents: () => agents.list.map(({ id }) => ({ agentId: id, name: agents.displayName(id), environment: null })),
+    seat: (agentId) => {
+      if (!agents.has(agentId)) throw new UserError("This bird is unavailable.", 404);
+      const seat = callDeps.seatOf!(agentId);
+      return { agentId, name: agents.displayName(agentId), ...seat, state: "here", leftAt: null, environment: null };
+    },
+    thread: (caller, id, owner) => known.meetingThread(caller, id, owner),
+    sameProject: (a, b) => agents.config(a).projectRoot === agents.config(b).projectRoot,
+    assign: (id, taskId, text) => {
+      agents.queue(id, "[Crew · meeting assignment]\n" + text + "\n(Work independently. Keep the report in your own context until invited to speak.)", "other", { payload: { meetingTask: taskId } });
+      void agents.kick(id).catch(() => log("meeting-assignment-failed", id, { taskId }));
+    },
+    present: (id, frame) => { hub.sendPresentation(id, frame); },
+    log,
+  });
+  if (calls instanceof CallManager) calls.meeting = meeting;
+  known.meeting = meeting;
+  const catalog = new Catalog(cfg, peer, overrides.fetch);
+  const presentations = new PresentationService({
+    config: cfg, catalog,
+    active: (id) => calls!.activeCall(id),
+    current: (id, thread) => store.agent(id)?.current_thread_id === thread,
+    canPresent: (id) => (meeting.has(id) || meeting.guest(id)) && meeting.canPresent(id),
+    narrate: (id, text) => calls instanceof CallManager ? calls.presentStep(id, text) : Promise.resolve(null),
+    send: (id, frame) => meeting.sendPresentation(id, frame) || hub.sendPresentation(id, frame),
+    speak: (id, text) => calls!.agentSays?.(id, text),
+  });
+  meeting.onPresent = (id, frame) => presentations.control(id, frame);
+  meeting.onSuspend = meeting.onLeave = (id) => {
+    hub.presentationStream.clear(id);
+    presentations.leave(id);
+  };
+  const projects = new Projects({
+    projectsDir: cfg.projectsDir,
+    home: cfg.home,
+    environments: cfg.environments,
+    environmentName: cfg.environmentName,
+    frontAgent: cfg.frontAgent,
+    adminFrom: cfg.adminFrom,
+    allowedOrigins: cfg.allowedOrigins,
+    roster,
+    agents,
+    store,
+    front: () => known.front(),
+    peer,
+    clock,
+    notice: (agentId, text) => void chat.notice(agentId, text),
+    log,
+    fetch: overrides.fetch,
+  });
   const tree = new TreeSource({
     t3,
     store,
@@ -532,8 +682,12 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     log,
   });
   const memoryCommands = new MemoryCommands({ store, dir: (agentId) => agents.memoryDir(agentId), day: () => formatStamp(clock(), cfg.timezone).slice(4, 14), stamp: (at) => formatStamp(new Date(at), cfg.timezone), name: (agentId) => agents.displayName(agentId), changed: (agentId) => ws?.memoryChanged(agentId) });
-  const api = new Api({ memory: memoryCommands, token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, todos, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build(), tempFolders });
+  const api = new Api({ presentation: (id, thread, command, body) => presentations.run(id, thread, command, body), meeting, memory: memoryCommands, token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, todos, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build(), tempFolders, transfers, directory, projects });
   const wsServer = new WsServer({
+    present: (id, frame) => {
+      if (!meeting.controlPresentation(id, frame)) presentations.control(id, frame);
+    },
+    meeting: calls instanceof CallManager ? meeting : undefined,
     hub,
     store,
     chat,
@@ -587,6 +741,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     webDist: cfg.webDist,
     allowedOrigins: cfg.allowedOrigins,
     environments: cfg.environments,
+    environmentName: cfg.environmentName,
     api,
     ws: wsServer,
     files,
@@ -595,6 +750,13 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     serverFiles: () => serverFiles,
     agentIds: () => agents.list.map((agent) => agent.id),
     preToolHook: (input, threadId) => speakFirst.decide(input, threadId),
+    handoff: (req, res) => known.handoff(req, res),
+    directory: () => directory!.local(),
+    visuals: () => catalog.local.exportDefinitions(),
+    environmentFront: (name) => directory!.frontOf(name),
+    admin: (req, res) => projects.admin(req, res),
+    peer,
+    now: () => clock().getTime(),
     log: (kind, detail) => log(kind, null, detail),
     voicePreview: (voiceId, language) => voicePreview(voices, voice, cfg.home, voiceId, previewLanguage(language)),
     health: () => {
@@ -615,6 +777,12 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   let started = false;
   let pruner: ReturnType<typeof setInterval> | null = null;
   let keeping: ReturnType<typeof setInterval> | null = null;
+  let preparingAlarm: Promise<void> | null = null;
+  const prepareAlarm = () => {
+    preparingAlarm ??= loginAlarm.prepare()
+      .catch((error) => log("login-speech-failed", null, { error: errorText(error) }))
+      .finally(() => { preparingAlarm = null; });
+  };
   const prune = () => {
     try {
       const removed = files.prune();
@@ -669,6 +837,12 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     commands: memoryCommands,
     peers: peers!,
     tree,
+    transfers,
+    meeting,
+    directory,
+    projects,
+    peerKeyOff: peerFile.problem,
+    peerKeyLine: peerKeyLine(peerFile, cfg.peerKeyFile),
     token,
     listen: () =>
       new Promise<number>((resolve, reject) => {
@@ -692,13 +866,13 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       void tempFolders.kick();
       transcripts.resume();
       shares.resume();
-      void loginAlarm.prepare();
+      prepareAlarm();
       keeping = setInterval(() => void keeper.tick().catch((error) => log("memory-pass-error", null, { error: errorText(error) })), KEEPER_POLL_MS);
       keeping.unref?.();
       pruner = setInterval(() => {
         prune();
         void tempFolders.kick();
-        void loginAlarm.prepare();
+        prepareAlarm();
       }, 60 * 60 * 1000);
       pruner.unref?.();
     },
@@ -715,9 +889,13 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       await tempFolders.stop();
       await supervisor!.idle();
       await logins.settled();
+      await preparingAlarm;
       await schedules!.idle();
       push!.stop();
-      wsServer.close();
+      const draining = wsServer.close();
+      meeting.close();
+      await Promise.all([draining, presentations.close()]);
+      if (calls instanceof CallManager) calls.shutdown();
       await new Promise<void>((resolve) => {
         if (!server.listening) return resolve();
         server.close(() => resolve());
@@ -742,7 +920,13 @@ function isMain(): boolean {
 
 if (isMain()) {
   const envFile = applyEnvFile();
-  const cfg = loadConfig();
+  let cfg: Config;
+  try {
+    cfg = loadConfig();
+  } catch (error) {
+    console.error(`crew: cannot start: ${errorText(error)}`);
+    process.exit(1);
+  }
   let app: App;
   try {
     app = createApp(cfg);
@@ -758,6 +942,8 @@ if (isMain()) {
     console.log(app.serverFiles?.places.length ? `crew: folders shown inside ${app.serverFiles.workspaceText}` : "crew: folders off (CREW_WORKSPACE)");
     console.log(app.files.video ? "crew: videos get a poster, a frame sheet and a transcript (ffmpeg)" : "crew: no ffmpeg: videos get no poster, frame sheet or transcript");
     console.log(app.push.enabled ? `crew: push to iPhone on (bundle ${cfg.iosBundleId})` : `crew: push to iPhone off (missing ${app.push.status.missing.join(", ")})`);
+    console.log(`crew: ${app.peerKeyLine}`);
+    console.log(`crew: ${wsHostsLine(ownAddress(cfg.environments, cfg.environmentName), cfg.allowedOrigins)}`);
   } catch (error) {
     console.error(`crew: cannot listen on ${cfg.host}:${cfg.port}: ${errorText(error)}`);
     process.exit(1);

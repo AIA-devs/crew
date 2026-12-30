@@ -20,12 +20,17 @@ import type { Supervisor } from "./supervisor.ts";
 import type { TempFolders } from "./tempFolders.ts";
 import { todoLabel, type Todos } from "./todos.ts";
 import type { CrewTree } from "./tree.ts";
+import type { ProjectInput } from "./projects.ts";
+import type { TransferInput, Transferred } from "./transfers.ts";
+import { TRANSFER_TEXT } from "./texts.ts";
 import type { FakeT3 } from "./t3/fake.ts";
 import { steerPlan, type T3, type T3ContextTokens, threadGone } from "./t3/types.ts";
 import type { Watchdog } from "./watchdog.ts";
 import { parseWhen } from "./when.ts";
 
 export type ApiDeps = {
+  meeting?: import("./voice/meeting.ts").Meetings;
+  presentation?(agentId: string, threadId: string, command: "draw" | "demo", body: Body): Promise<Result>;
   token: () => string;
   store: Store;
   t3: T3;
@@ -47,6 +52,9 @@ export type ApiDeps = {
   tree?: () => CrewTree;
   tempFolders?: Pick<TempFolders, "fate">;
   roster?: { createByAgent(creatorId: string, raw: Record<string, unknown> & { name: unknown; project: unknown }): Promise<{ agentId: string; name: string; projectRoot: string; threadId: string | null; link: string | null; handedOver: boolean }> };
+  transfers?: { transfer(agentId: string, input: TransferInput): Promise<Transferred> };
+  directory?: { report(server: string | null): Promise<{ text: string; servers: object[] }> };
+  projects?: { run(agentId: string, input: ProjectInput): Promise<{ text: string }> };
 };
 
 type Body = Record<string, unknown>;
@@ -226,6 +234,8 @@ export class Api {
   constructor(deps: ApiDeps) {
     this.deps = deps;
     this.cliHandlers = {
+      draw: (agentId, body, threadId) => this.present(agentId, threadId, "draw", body),
+      demo: (agentId, body, threadId) => this.present(agentId, threadId, "demo", body),
       say: (agentId, body) => {
         const message = deps.actions.say(agentId, str(body.text));
         return { text: "sent", messageId: message.id };
@@ -448,6 +458,26 @@ export class Api {
         const sent = this.peers().reply(agentId, str(body.id), str(body.text), body.task ? str(body.task) : null);
         return { text: sent.text, id: sent.id, to: sent.to };
       },
+      meeting: (agentId, body, threadId) => {
+        if (!deps.meeting || deps.store.agent(agentId)?.current_thread_id !== threadId) throw new UserError("Only the current agent can invite birds.", 403);
+        return deps.meeting.invite(agentId, { target: str(body.target), taskId: str(body.taskId), text: str(body.text) });
+      },
+      transfer: async (agentId, body) => {
+        if (!this.deps.transfers) throw new UserError("calls cannot be transferred here", 503);
+        const done = await this.deps.transfers.transfer(agentId, { target: body.target, thread: body.thread, note: body.note });
+        return { text: done.text, callId: done.callId, to: done.to };
+      },
+      directory: async (_agentId, body) => {
+        if (!this.deps.directory) throw new UserError("the directory is not available", 503);
+        if (body.server !== undefined && body.server !== null && typeof body.server !== "string") throw new UserError(TRANSFER_TEXT.directoryUsage);
+        const report = await this.deps.directory.report(typeof body.server === "string" && body.server.trim() ? body.server : null);
+        return { text: report.text, servers: report.servers };
+      },
+      project: async (agentId, body) => {
+        if (!this.deps.projects) throw new UserError("projects are not managed here", 503);
+        const done = await this.deps.projects.run(agentId, { command: body.command, id: body.id, title: body.title, about: body.about, on: body.on, all: body.all });
+        return { text: done.text };
+      },
     };
   }
 
@@ -567,6 +597,12 @@ export class Api {
       `Context refresh: ${refresh}`,
     ];
     return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)), agenda: agenda.map((item) => `a${item.id}`), schedules: orderSchedules(deps.store.schedules(agentId)).map((row) => itemId(row)), sleep };
+  }
+
+  private present(agentId: string, threadId: string, command: "draw" | "demo", body: Body): Promise<Result> {
+    const agent = this.deps.agents.row(agentId);
+    if (!this.deps.presentation || agent.current_thread_id !== threadId || agent.stale) throw new UserError("Only the current agent thread may present.", 403);
+    return this.deps.presentation(agentId, threadId, command, body);
   }
 
   async cli(req: IncomingMessage, res: ServerResponse, command: string): Promise<void> {
@@ -947,6 +983,11 @@ export class Api {
         case "ring": {
           const call = deps.actions.ring(agentId, str(body.reason) || "Тестовый звонок");
           result = { callId: call.id };
+          break;
+        }
+        case "transfer": {
+          const call = await deps.actions.transferCall(str(body.callId), agentId, str(body.note) || null);
+          result = { callId: call.id, call };
           break;
         }
         case "agent-message": {

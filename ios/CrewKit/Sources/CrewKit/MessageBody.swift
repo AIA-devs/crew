@@ -51,7 +51,7 @@ extension Message {
         guard kind == .call, let callId = body["callId"]?.stringValue else { return nil }
         let transcript: [TranscriptLine] = (body["transcript"]?.arrayValue ?? []).compactMap { line in
             guard let text = line["text"]?.stringValue else { return nil }
-            return TranscriptLine(who: line["who"]?.stringValue ?? "agent", text: text, at: line["at"]?.stringValue ?? "")
+            return TranscriptLine(who: line["who"]?.stringValue ?? "agent", text: text, at: line["at"]?.stringValue ?? "", speaker: RoomSeat(line["speaker"]), floorVersion: line["floorVersion"]?.intValue, utteranceId: line["utteranceId"]?.stringValue)
         }
         return CallView(
             id: callId,
@@ -61,7 +61,12 @@ extension Message {
             reason: body["reason"]?.stringValue,
             startedAt: body["startedAt"]?.stringValue ?? createdAt,
             endedAt: body["endedAt"]?.stringValue,
-            transcript: transcript
+            transcript: transcript,
+            from: CallPeer(body["from"]).map { CallOrigin($0, note: body["from"]?["note"]?.stringValue) },
+            to: CallPeer(body["to"]),
+            room: RoomSeat.room(body["room"]),
+            firstAt: body["firstAt"]?.stringValue,
+            floor: MeetingFloor(body["floor"])
         )
     }
 
@@ -71,6 +76,17 @@ extension Message {
     }
 
     public var createdDate: Date? { CrewDate.parse(createdAt) }
+}
+
+extension CallPeer {
+    init?(_ value: JSONValue?) {
+        guard let value, let agentId = value["agentId"]?.stringValue else { return nil }
+        var environment: CallEnvironment?
+        if let name = value["environment"]?["name"]?.stringValue, let url = value["environment"]?["url"]?.stringValue {
+            environment = CallEnvironment(name: name, url: url)
+        }
+        self.init(agentId: agentId, name: value["name"]?.stringValue ?? "", callId: value["callId"]?.stringValue, environment: environment, ticket: value["ticket"]?.stringValue, look: value["look"]?.stringValue.flatMap(Look.from(key:)))
+    }
 }
 
 public enum CrewDate {

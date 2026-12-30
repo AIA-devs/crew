@@ -30,7 +30,8 @@ public struct CallRowModel: Hashable, Sendable {
         self.title = CallRowModel.title(call)
         self.status = CallRowModel.status(call, now: now, calendar: calendar)
         if live {
-            self.extra = phase.map { "\(agentName) \(CallRowModel.phaseWord($0))" } ?? ""
+            let who = MeetingLayout.label(call.floor?.activeSpeaker, fallback: agentName)
+            self.extra = phase.map { "\(who) \(CallRowModel.phaseWord($0))" } ?? ""
         } else if bad {
             self.extra = call.reason ?? ""
         } else {
@@ -77,7 +78,7 @@ public struct CallRowModel: Hashable, Sendable {
     }
 
     public func speaker(_ line: TranscriptLine, agentName: String) -> String {
-        line.who == "andrei" ? "You" : agentName
+        line.who == "andrei" ? "You" : MeetingLayout.label(line.speaker, fallback: agentName)
     }
 }
 

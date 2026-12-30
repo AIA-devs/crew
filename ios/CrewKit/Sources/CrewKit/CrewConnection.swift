@@ -16,6 +16,7 @@ public enum CrewEvent: Sendable {
     case audio(CallAudioHeader, Data)
     case stopAudio(callId: String)
     case moved(callId: String)
+    case server(URL)
 }
 
 public enum AckResult: Hashable, Sendable {
@@ -117,6 +118,7 @@ public actor CrewConnection {
     public private(set) var url: URL
     public private(set) var state = CrewState()
     public private(set) var outbox = Outbox()
+    private var parkedOutboxes: [URL: Outbox] = [:]
     private var liveness: Liveness
     private var backoff: Backoff
     private var transport: (any WebSocketTransport)?
@@ -267,8 +269,15 @@ public actor CrewConnection {
         waiter.continuation.resume(returning: written)
     }
 
-    public func setURL(_ url: URL, pending: [PendingSend]? = nil) {
+    public func setURL(_ url: URL, pending: [PendingSend]? = nil, forCall: Bool = false) {
         guard url != self.url else { return }
+        if forCall || parkedOutboxes[url] != nil {
+            for id in Array(ackWaiters.keys) { finishWaiter(id, with: .notDelivered) }
+            if pending != nil { outbox.dropPendingTexts() } // CrewModel saves these per server.
+            parkedOutboxes[self.url] = outbox.items.isEmpty ? nil : outbox
+            outbox = parkedOutboxes.removeValue(forKey: url) ?? Outbox()
+            outbox.ackTimeout = settings.ackTimeout
+        }
         self.url = url
         if let pending {
             outbox.dropPendingTexts()
@@ -278,6 +287,7 @@ public actor CrewConnection {
         stop()
         state = CrewState()
         edits = OwnEdits()
+        continuation.yield(.server(url))
         if wasRunning { start() }
     }
 
@@ -882,6 +892,9 @@ public actor CrewConnection {
             return
         case .callAudio(let header):
             expectBinary = header
+            return
+        case .callPresentation:
+            continuation.yield(.frame(frame))
             return
         case .callStopAudio(let callId):
             continuation.yield(.stopAudio(callId: callId))

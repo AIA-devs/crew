@@ -6,8 +6,12 @@ public struct CallAudioHeader: Hashable, Sendable {
     public var mime: String
     public var kind: String?
     public var item: Int?
+    public var floorVersion: Int?
+    public var speaker: RoomSeat?
 
-    public init(callId: String, seq: Int, mime: String, kind: String? = nil, item: Int? = nil) {
+    public init(callId: String, seq: Int, mime: String, kind: String? = nil, item: Int? = nil, floorVersion: Int? = nil, speaker: RoomSeat? = nil) {
+        self.floorVersion = floorVersion
+        self.speaker = speaker
         self.callId = callId
         self.seq = seq
         self.mime = mime
@@ -39,6 +43,7 @@ public enum ServerFrame: Hashable, Sendable {
     case call(CallView)
     case callPhase(callId: String, phase: CallPhase)
     case callAudio(CallAudioHeader)
+    case callPresentation(PresentationFrame)
     case callStopAudio(callId: String)
     case callMoved(callId: String)
     case banner(level: BannerLevel, text: String)
@@ -68,6 +73,7 @@ public enum ServerFrame: Hashable, Sendable {
         case .call: return "call"
         case .callPhase: return "call.phase"
         case .callAudio: return "call.audio"
+        case .callPresentation: return "call.presentation"
         case .callStopAudio: return "call.stopAudio"
         case .callMoved: return "call.moved"
         case .banner: return "banner"
@@ -101,14 +107,18 @@ private struct RawFrame: Decodable {
     let at: String?
 
     enum Keys: String, CodingKey {
-        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, item, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters, tree, todos, at, sums
+        case t, agents, messages, voices, agent, message, call, callId, phase, seq, mime, kind, item, floorVersion, speaker, level, text, clientId, error, web, speechRate, sleep, nonce, messageId, ok, inbox, items, memory, agentId, archived, newAgent, usage, meters, tree, todos, at, sums
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         let type = c.lenient(String.self, .t) ?? ""
-        frame = RawFrame.parse(type, c) ?? .unknown(type: type)
         at = c.lenient(String.self, .at)
+        if type == "call.presentation" {
+            frame = .callPresentation(try PresentationFrame(from: decoder))
+            return
+        }
+        frame = RawFrame.parse(type, c) ?? .unknown(type: type)
     }
 
     static func parse(_ type: String, _ c: KeyedDecodingContainer<Keys>) -> ServerFrame? {
@@ -165,7 +175,9 @@ private struct RawFrame: Decodable {
                 seq: c.lenient(Int.self, .seq) ?? 0,
                 mime: c.lenient(String.self, .mime) ?? "audio/mpeg",
                 kind: c.lenient(String.self, .kind),
-                item: c.lenient(Int.self, .item)
+                item: c.lenient(Int.self, .item),
+                floorVersion: c.lenient(Int.self, .floorVersion),
+                speaker: c.lenient(RoomSeat.self, .speaker)
             )
             return .callAudio(header)
         case "call.stopAudio":
@@ -260,20 +272,43 @@ extension PhraseSound {
     }
 }
 
+public enum SwitchTarget: Hashable, Sendable {
+    case agent(String)
+    case server(String, agentId: String?)
+    case thread(String)
+
+    public var json: JSONValue {
+        switch self {
+        case .agent(let agentId):
+            return ["agentId": .string(agentId)]
+        case .server(let environment, let agentId):
+            guard let agentId else { return ["environment": .string(environment)] }
+            return ["environment": .string(environment), "agentId": .string(agentId)]
+        case .thread(let threadId):
+            return ["threadId": .string(threadId)]
+        }
+    }
+}
+
 public enum ClientFrame: Hashable, Sendable {
     case send(agentId: String, text: String, clientId: String, replyTo: Int? = nil, attachments: [String] = [])
     case answer(agentId: String, questionId: String, value: String, clientId: String)
     case voiceMessage(agentId: String, mime: String, clientId: String, questionId: String?, replyTo: Int? = nil, attachments: [String] = [])
-    case callStart(agentId: String, clientId: String?)
+    case callStart(agentId: String, clientId: String?, ticket: String? = nil)
     case callAccept(callId: String)
     case callDecline(callId: String)
     case callEnd(callId: String)
     case callUtterance(callId: String, mime: String, stream: String? = nil, sound: PhraseSound? = nil)
-    case callStream(callId: String, stream: String)
+    case callStream(callId: String, stream: String, floorVersion: Int? = nil)
     case callBargeIn(callId: String)
     case callHearing(callId: String)
     case callMuted(callId: String)
+    case callQuiet(callId: String, stream: String?)
+    case meetingSpeech(callId: String, stream: String, bargeIn: Bool)
+    case meetingUtterance(callId: String, stream: String, floorVersion: Int, sound: PhraseSound? = nil)
     case callDiag(agentId: String, callId: String, event: String, detail: String)
+    case callSwitch(callId: String, to: SwitchTarget, clientId: String)
+    case callPresent(callId: String, floorVersion: Int, id: String?, action: PresentationAction)
     case read(agentId: String)
     case pong
     case alive
@@ -308,7 +343,8 @@ public enum ClientFrame: Hashable, Sendable {
         case .send(_, _, let clientId, _, _): return clientId
         case .answer(_, _, _, let clientId): return clientId
         case .voiceMessage(_, _, let clientId, _, _, _): return clientId
-        case .callStart(_, let clientId): return clientId
+        case .callStart(_, let clientId, _): return clientId
+        case .callSwitch(_, _, let clientId): return clientId
         case .memoryFix(_, _, _, _, let clientId): return clientId
         case .todoAdd(_, let clientId): return clientId
         default: return nil
@@ -336,7 +372,8 @@ public enum ClientFrame: Hashable, Sendable {
         case .send(let agentId, let text, _, let replyTo, let attachments): return .send(agentId: agentId, text: text, clientId: clientId, replyTo: replyTo, attachments: attachments)
         case .answer(let agentId, let questionId, let value, _): return .answer(agentId: agentId, questionId: questionId, value: value, clientId: clientId)
         case .voiceMessage(let agentId, let mime, _, let questionId, let replyTo, let attachments): return .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId, replyTo: replyTo, attachments: attachments)
-        case .callStart(let agentId, _): return .callStart(agentId: agentId, clientId: clientId)
+        case .callStart(let agentId, _, let ticket): return .callStart(agentId: agentId, clientId: clientId, ticket: ticket)
+        case .callSwitch(let callId, let to, _): return .callSwitch(callId: callId, to: to, clientId: clientId)
         case .memoryFix(let agentId, let itemId, let action, let text, _): return .memoryFix(agentId: agentId, itemId: itemId, action: action, text: text, clientId: clientId)
         case .todoAdd(let title, _): return .todoAdd(title: title, clientId: clientId)
         default: return self
@@ -358,12 +395,13 @@ public enum ClientFrame: Hashable, Sendable {
             if let replyTo, questionId == nil { object["replyTo"] = .number(Double(replyTo)) }
             if !attachments.isEmpty, questionId == nil { object["attachments"] = .array(attachments.map { .string($0) }) }
             return .object(object)
-        case .callStart(let agentId, let clientId):
-            var object: [String: JSONValue] = ["t": "call.start", "agentId": .string(agentId)]
+        case .callStart(let agentId, let clientId, let ticket):
+            var object: [String: JSONValue] = ["t": "call.start", "agentId": .string(agentId), "meeting": .bool(true)]
             if let clientId { object["clientId"] = .string(clientId) }
+            if let ticket { object["ticket"] = .string(ticket) }
             return .object(object)
         case .callAccept(let callId):
-            return ["t": "call.accept", "callId": .string(callId)]
+            return ["t": "call.accept", "callId": .string(callId), "meeting": .bool(true)]
         case .callDecline(let callId):
             return ["t": "call.decline", "callId": .string(callId)]
         case .callEnd(let callId):
@@ -373,16 +411,34 @@ public enum ClientFrame: Hashable, Sendable {
             if let stream { object["stream"] = .string(stream) }
             if let sound { object["sound"] = sound.json }
             return .object(object)
-        case .callStream(let callId, let stream):
-            return ["t": "call.stream", "callId": .string(callId), "stream": .string(stream)]
+        case .callStream(let callId, let stream, let version):
+            var object: [String: JSONValue] = ["t": "call.stream", "callId": .string(callId), "stream": .string(stream)]
+            if let version { object["floorVersion"] = .number(Double(version)) }
+            return .object(object)
         case .callBargeIn(let callId):
             return ["t": "call.bargein", "callId": .string(callId)]
+        case .meetingUtterance(let callId, let stream, let version, let sound):
+            var object: [String: JSONValue] = ["t": "call.utterance", "callId": .string(callId), "stream": .string(stream), "mime": "audio/wav", "floorVersion": .number(Double(version))]
+            if let sound { object["sound"] = sound.json }
+            return .object(object)
+        case .meetingSpeech(let callId, let stream, let bargeIn):
+            return ["t": .string(bargeIn ? "call.bargein" : "call.hearing"), "callId": .string(callId), "stream": .string(stream)]
+        case .callQuiet(let callId, let stream):
+            var object: [String: JSONValue] = ["t": "call.quiet", "callId": .string(callId)]
+            if let stream { object["stream"] = .string(stream) }
+            return .object(object)
         case .callHearing(let callId):
             return ["t": "call.hearing", "callId": .string(callId)]
         case .callMuted(let callId):
             return ["t": "call.muted", "callId": .string(callId)]
         case .callDiag(let agentId, let callId, let event, let detail):
             return ["t": "call.diag", "agentId": .string(agentId), "callId": .string(callId), "event": .string(event), "detail": .string(detail)]
+        case .callSwitch(let callId, let to, let clientId):
+            return ["t": "call.switch", "callId": .string(callId), "to": to.json, "clientId": .string(clientId)]
+        case .callPresent(let callId, let floorVersion, let id, let action):
+            var object: [String: JSONValue] = ["t": "call.present", "callId": .string(callId), "floorVersion": .number(Double(floorVersion)), "action": .string(action.rawValue)]
+            if let id { object["id"] = .string(id) }
+            return .object(object)
         case .read(let agentId):
             return ["t": "read", "agentId": .string(agentId)]
         case .pong:

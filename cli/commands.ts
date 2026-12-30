@@ -135,6 +135,62 @@ export const commandTable = (owner: string): Command[] => [
                                           20 per hour from you`,
   },
   {
+    names: ["draw"],
+    values: ["on", "say", "as", "erase", "focus", "title"],
+    switches: ["new", "clear", "close"],
+    help: `  crew draw [--new [title]|--on <share>] [--as id] [--say sentence] <svg>|-
+  crew draw [--new [title]|--on <share>] [--as id] [--say sentence] use <key> [params JSON|-]
+  crew draw --on <share> --focus <id|off> | --erase <ids> | --clear | --title <title> | --close
+  crew draw list [query] | save <generic geometry JSON|-> | pull <Server>`,
+  },
+  {
+    names: ["demo"],
+    values: ["on", "say"],
+    help: `  crew demo list | start <test app>      start returns --on <share> for subsequent commands
+  crew demo --on <share> inspect | click <label> | fill <label> <test value>
+  crew demo --on <share> scroll up|down | reload | pause | resume | stop`,
+  },
+  {
+    names: ["meeting invite"],
+    help: `  crew meeting invite <Server/agent|agent>`,
+  },
+  {
+    names: ["meeting assign"],
+    help: `  crew meeting assign <Server/agent|agent> <task-id> <explicit assignment>|-`,
+  },
+  {
+    names: ["transfer"],
+    values: ["note", "thread"],
+    help: `  crew transfer <agent>|back [--note <text>]
+                                          in a live call: hand it to another super agent of this server, or back
+                                          to who handed it to you; --note is only for a legacy transfer
+  crew transfer --thread <id> [--note <text>]
+                                          …to the voice chat of a T3 thread (a sub-agent id, a thread id or a
+                                          T3 link); Crew makes one when there is none
+  crew transfer <Server>[/<agent>] [--note <text>]
+                                          …to an agent on another Crew server (its front agent when none is named)`,
+  },
+  {
+    names: ["directory"],
+    help: `  crew directory [<Server>]               every Crew server with its agents, status and area; with a server
+                                          named, also each agent's sub-agents`,
+  },
+  {
+    names: ["project"],
+    values: ["on", "title", "about"],
+    switches: ["all"],
+    help: `  crew project create <id> [--title <name>] [--about <one line>] [--on <Server>]
+                                          front agent only, when ${owner} asks for a project: what «New agent»
+                                          does, in CREW_PROJECTS_DIR/<id> of this server or of the one named
+  crew project list [--on <Server>] [--all]
+                                          each agent with its state (active, archived, removed) and folder;
+                                          --all asks every Crew server
+  crew project archive|restore|remove <id> [--on <Server>]
+                                          front agent only, on ${owner}'s own words naming the project: archive
+                                          takes it out of the apps; remove moves an archived one's folder into
+                                          CREW_PROJECTS_DIR/.trash, nothing is deleted; restore brings it back`,
+  },
+  {
     names: ["agent create"],
     values: ["name", "project", "title", "thread", "description", "model"],
     switches: ["brief"],
@@ -373,6 +429,10 @@ function parse(args: string[], name: string, command: Command): Parsed {
   const flags = new Map<string, string | true>();
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
+    if ((name === "draw" || name === "demo") && arg === "--") {
+      positional.push(...args.slice(i + 1));
+      break;
+    }
     if (!arg.startsWith("--")) {
       positional.push(arg);
       continue;
@@ -380,6 +440,7 @@ function parse(args: string[], name: string, command: Command): Parsed {
     const eq = arg.indexOf("=");
     const option = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
     const valued = command.values?.includes(option) ?? false;
+    if ((name === "draw" || name === "demo") && flags.has(option)) throw new CliError(`Duplicate option --${option}`);
     if (!valued && !command.switches?.includes(option)) {
       const stdin = command.text ? "; a text that begins with -- goes in on stdin (-)" : "";
       throw new CliError(`unknown option ${arg.split(/[\s=]/, 1)[0]} (crew ${name} --help)${stdin}`);

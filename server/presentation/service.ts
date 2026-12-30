@@ -1,0 +1,200 @@
+import { randomUUID } from "node:crypto";
+import type { Config } from "../config.ts";
+import { UserError } from "../errors.ts";
+import type { CallView } from "../voice/call.ts";
+import type { Catalog } from "./catalog.ts";
+import { demoNames, demoTarget, LiveDemo } from "./demo.ts";
+import { Board, type DrawOp } from "./drawing.ts";
+
+type Body = Record<string, unknown>;
+type Deps = {
+  config: Config;
+  catalog: Catalog;
+  active(agentId: string): CallView | null;
+  current(agentId: string, threadId: string): boolean;
+  canPresent(callId: string): boolean;
+  send(callId: string, frame: Body): boolean;
+  speak(callId: string, text: string): void;
+  narrate(callId: string, text: string): Promise<number | null>;
+};
+type Live = {
+  agentId: string;
+  threadId: string;
+  callId: string;
+  floorVersion: number;
+  id: string;
+  rev: number;
+  board?: Board;
+  demo?: LiveDemo;
+  title: string;
+  expiry?: NodeJS.Timeout;
+};
+const denied = () => new UserError("Only the bird speaking in an active call may present.", 409);
+
+export class PresentationService {
+  private readonly deps: Deps;
+  private readonly live = new Map<string, Live>();
+  private readonly closing = new Set<Promise<void>>();
+  private readonly disconnected = new Set<string>();
+
+  constructor(deps: Deps) {
+    this.deps = deps;
+  }
+
+  private owner(agentId: string, threadId: string) {
+    const call = this.deps.active(agentId);
+    if (!call || call.status !== "active" || call.agentId !== agentId || !this.deps.current(agentId, threadId) || !this.deps.canPresent(call.id)) return null;
+    const speaker = call.floor?.activeSpeaker;
+    if (speaker && (speaker.agentId !== agentId || speaker.environment)) return null;
+    return { callId: call.id, agentId, threadId, floorVersion: call.floor?.floorVersion ?? 0 };
+  }
+
+  private valid(show: Live) {
+    if (this.live.get(show.callId) !== show) return false;
+    const owner = this.owner(show.agentId, show.threadId);
+    return owner?.callId === show.callId && owner.floorVersion === show.floorVersion;
+  }
+
+  private publish(show: Live, event: "start" | "update" | "snapshot" | "end", op?: DrawOp, item?: number | null) {
+    if (!this.valid(show)) {
+      if (this.live.get(show.callId) === show) this.leave(show.callId);
+      return;
+    }
+    const { callId, agentId, id, floorVersion, demo, board } = show;
+    if (event !== "snapshot") show.rev++;
+    const data = event === "end" ? {} : demo ? { demo: demo.state } : op ? { op } : { sheet: board?.sheet };
+    this.deps.send(callId, {
+      t: "call.presentation", callId, agentId, floorVersion, id, rev: show.rev, event,
+      title: board?.sheet.title ?? show.title, kind: demo ? "demo" : "drawing", item: item ?? undefined, ...data,
+    });
+  }
+
+  private touch(show: Live) {
+    clearTimeout(show.expiry);
+    show.expiry = setTimeout(() => this.leave(show.callId, true), 15 * 60_000);
+    show.expiry.unref();
+  }
+
+  leave(callId: string, announce = false) {
+    this.disconnected.delete(callId);
+    const show = this.live.get(callId);
+    if (!show) return;
+    if (announce && this.valid(show)) this.publish(show, "end");
+    this.live.delete(callId);
+    clearTimeout(show.expiry);
+    if (show.demo) {
+      const job = show.demo.close().finally(() => this.closing.delete(job));
+      this.closing.add(job);
+    }
+  }
+
+  async close() {
+    for (const id of this.live.keys()) this.leave(id);
+    await Promise.allSettled(this.closing);
+  }
+
+  control(callId: string, frame: Body) {
+    const show = this.live.get(callId);
+    if (frame.action === "disconnect") {
+      this.disconnected.add(callId);
+      show?.demo?.pause(true, true);
+      return;
+    }
+    if (frame.action === "sync") this.disconnected.delete(callId);
+    if (!show && frame.action === "sync" && this.deps.canPresent(callId)) {
+      this.deps.send(callId, { t: "call.presentation", callId, floorVersion: frame.floorVersion, agentId: "", id: "", rev: 0, event: "end", kind: "drawing", title: "" });
+      return;
+    }
+    if (!show || !this.valid(show) || (frame.floorVersion !== undefined && frame.floorVersion !== show.floorVersion)) return;
+    if (frame.action === "sync") return this.publish(show, "snapshot");
+    if (frame.id !== show.id) return;
+    if (frame.action === "stop") this.leave(callId, true);
+    if (frame.action === "pause" || frame.action === "resume") {
+      this.touch(show);
+      show.demo?.pause(frame.action === "pause", true);
+    }
+  }
+
+  async run(agentId: string, threadId: string, command: "draw" | "demo", body: Body) {
+    const { config, catalog } = this.deps;
+    if (command === "demo" && body.op === "list") return { text: demoNames(config.demoApps, agentId, config.port).join("\n") || "No registered test apps." };
+    if (command === "draw") {
+      if (body.op === "list") return { text: catalog.local.list(typeof body.query === "string" ? body.query : "") || "No matching visuals." };
+      if (body.op === "save") return { text: catalog.local.save(body.definition) };
+      if (body.op === "pull") return { text: await catalog.pull(body.server) };
+      if (body.op === "use" && typeof body.key === "string") body = { ...body, op: "add", svg: catalog.local.render(body.key, body.params) };
+    }
+    const owner = this.owner(agentId, threadId);
+    if (!owner) throw denied();
+    const { callId } = owner;
+    if (this.disconnected.has(callId)) throw new UserError("Wait for the caller to reconnect.", 409);
+    let current = this.live.get(callId);
+    if (current && !this.valid(current)) {
+      this.leave(callId);
+      current = undefined;
+    }
+    const opening = command === "demo" ? body.op === "start" : body.op === "add" && (body.new || !current);
+    if ((!opening || body.presentationId !== undefined) && (!current || body.presentationId !== current.id)) {
+      throw new UserError("Use --on with the ID from the current presentation.", 409);
+    }
+    const speech = body.say;
+    if (speech !== undefined && (typeof speech !== "string" || !speech.trim() || speech.length > 360 || speech.includes("[["))) throw new UserError("Speak one short sentence.");
+    const cue = () => { if (typeof speech === "string") this.deps.speak(callId, speech.trim()); };
+    if (body.op === "close" || body.op === "stop") {
+      if (!current || (command === "demo") !== !!current.demo) throw new UserError("No matching presentation.");
+      this.leave(callId, true);
+      return { text: "Presentation ended." };
+    }
+    if (command === "draw") {
+      if ((body.new || !current?.board) && body.op !== "add") throw new UserError("Start a drawing with a layer.");
+      const updating = !body.new && current?.board;
+      const board = updating ? updating.copy() : new Board(body.title);
+      const op = board.draw(body);
+      const show: Live = updating && current ? current : { ...owner, id: randomUUID(), rev: 0, board, title: board.sheet.title };
+      const at = current?.rev;
+      const item = typeof speech === "string" ? await this.deps.narrate(callId, speech.trim()) : null;
+      if (current !== this.live.get(callId) || current?.rev !== at || this.owner(agentId, threadId)?.floorVersion !== owner.floorVersion ||
+          this.deps.active(agentId)?.id !== callId) throw denied();
+      show.board = board;
+      if (current !== show) {
+        this.leave(callId);
+        this.live.set(callId, show);
+        this.publish(show, "start", undefined, item);
+      } else this.publish(show, "update", op, item);
+      this.touch(show);
+      const result = "layer" in op ? `Drawn: ${op.layer.id}` : "Updated.";
+      return { text: `${result} · --on ${show.id}`, id: show.id, rev: show.rev };
+    }
+    if (body.op === "start") {
+      const origin = demoTarget(config.demoApps, agentId, body.target, config.port);
+      if (current?.demo) throw new UserError("Stop the current demo before starting another.", 409);
+      const show: Live = { ...owner, id: randomUUID(), rev: 0, title: String(body.target) };
+      const demo = new LiveDemo(origin, () => this.publish(show, "update"), () => {
+        if (this.live.get(callId) === show) this.leave(callId, true);
+      });
+      show.demo = demo;
+      this.leave(callId);
+      this.live.set(callId, show);
+      this.touch(show);
+      this.publish(show, "start");
+      try {
+        await demo.open();
+        if (!this.valid(show)) throw denied();
+        cue();
+        return { text: `Live demo ready. Use --on ${show.id}`, id: show.id, rev: show.rev };
+      } catch (error) {
+        if (this.live.get(callId) === show) this.leave(callId, true);
+        throw error;
+      }
+    }
+    if (!current?.demo) throw new UserError("Start a live demo first.", 409);
+    this.touch(current);
+    const show = current;
+    if (body.op === "pause" || body.op === "resume") {
+      current.demo.pause(body.op === "pause");
+      return { text: current.demo.state.action };
+    }
+    const text = await current.demo.act(body, () => this.valid(show), cue);
+    return { text, id: show.id, rev: show.rev };
+  }
+}

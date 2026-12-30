@@ -3,9 +3,21 @@ import { type LiveTranscription, openLiveTranscription } from "./live.ts";
 import { guessLanguage, normalizeLanguage } from "./language.ts";
 import { elevenLabsTranscribeFile, fakeTranscribeFile, type LongTranscript } from "./longform.ts";
 import { silentMp3, silentWav } from "./silence.ts";
+import { speechifyAudio } from "./speechify.ts";
 import { pcmToWav, WAV_MIME } from "./wav.ts";
 
-export type VoiceConfig = { mode: "elevenlabs" | "fake"; voiceId: string; ttsModel: string; fallbackModel?: string; sttModel: string; sttLiveModel?: string; home: string; keyFile?: string; api?: string };
+export type VoiceConfig = {
+  mode: "elevenlabs" | "speechify" | "fake";
+  voiceId: string;
+  ttsModel: string;
+  fallbackModel?: string;
+  sttModel: string;
+  sttLiveModel?: string;
+  home: string;
+  keyFile?: string;
+  speechifyKeyFile?: string;
+  api?: string;
+};
 
 export type SpeechChunk = { mime: string; bytes: Buffer };
 
@@ -26,6 +38,7 @@ const API = "https://api.elevenlabs.io";
 const OUTPUT_FORMAT = "mp3_44100_128";
 const STREAM_FORMAT = `pcm_${STREAM_SAMPLE_RATE}`;
 const FIRST_CHUNK_BYTES = (STREAM_SAMPLE_RATE * 2) / 10;
+const SPEECHIFY_FIRST_CHUNK_BYTES = (STREAM_SAMPLE_RATE * 2) / 5;
 const STREAM_CHUNK_BYTES = (STREAM_SAMPLE_RATE * 2) / 4;
 const TIMEOUT_MS = 30_000;
 const BUSY_RETRY_MS = 800;
@@ -39,7 +52,8 @@ const FAKE_PREFIX = "FAKE:";
 const FAKE_TEXT = "тестовая фраза";
 
 export function createVoiceProvider(cfg: VoiceConfig): VoiceProvider {
-  return cfg.mode === "fake" ? fakeVoice() : elevenLabsVoice(cfg);
+  if (cfg.mode === "fake") return fakeVoice();
+  return cfg.mode === "speechify" ? speechifyVoice(cfg) : elevenLabsVoice(cfg);
 }
 
 export function waitPhrase(language: string | null, busy: boolean): string {
@@ -229,8 +243,8 @@ async function requestSpeech(request: SpeechRequest): Promise<Response> {
   return response;
 }
 
-async function* pcmChunks(response: Response): AsyncGenerator<SpeechChunk> {
-  if (!response.body) throw new Error("ElevenLabs answered without audio");
+async function* pcmChunks(response: Response, firstBytes = FIRST_CHUNK_BYTES): AsyncGenerator<SpeechChunk> {
+  if (!response.body) throw new Error("Empty speech stream");
   const reader = response.body.getReader();
   let pending = Buffer.alloc(0);
   let sent = 0;
@@ -247,10 +261,10 @@ async function* pcmChunks(response: Response): AsyncGenerator<SpeechChunk> {
       if (done) break;
       if (!value || value.length === 0) continue;
       pending = pending.length > 0 ? Buffer.concat([pending, value]) : Buffer.from(value);
-      if (pending.length >= (sent === 0 ? FIRST_CHUNK_BYTES : STREAM_CHUNK_BYTES)) yield take();
+      if (pending.length >= (sent === 0 ? firstBytes : STREAM_CHUNK_BYTES)) yield take();
     }
     if (pending.length >= 2) yield take();
-    if (sent === 0) throw new Error("ElevenLabs answered without audio");
+    if (sent === 0) throw new Error("Empty speech stream");
   } finally {
     reader.cancel().catch(() => {});
   }
@@ -267,6 +281,24 @@ function canFallBack(error: unknown, signal: AbortSignal | undefined): boolean {
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function speechifyVoice(cfg: VoiceConfig): IdentifiedVoice {
+  return {
+    ...scribe(cfg),
+    identity: `speechify:${cfg.ttsModel}`,
+    defaultVoiceId: cfg.voiceId,
+    async speak(text, language, voiceId, signal) {
+      const response = await speechifyAudio(cfg, text, language, voiceId, "mp3_24000_128", within(signal));
+      const audio = Buffer.from(await response.arrayBuffer());
+      if (!audio.length) throw new Error("Speechify answered without audio");
+      return audio;
+    },
+    async *speakStream(text, language, voiceId, signal) {
+      const response = await speechifyAudio(cfg, text, language, voiceId, STREAM_FORMAT, within(signal));
+      yield* pcmChunks(response, SPEECHIFY_FIRST_CHUNK_BYTES);
+    },
+  };
 }
 
 function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
@@ -293,9 +325,35 @@ function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
   };
 
   return {
+    ...scribe(cfg),
     identity: `elevenlabs:${cfg.ttsModel}`,
     defaultVoiceId: cfg.voiceId,
 
+    speak(text, language, voiceId, signal) {
+      return speakFull(text, language, voiceId, signal);
+    },
+
+    async *speakStream(text, language, voiceId, signal) {
+      const key = await elevenLabsKey(cfg.keyFile ?? null);
+      let started = false;
+      try {
+        const response = await requestSpeech({ key, voiceId: voiceId || cfg.voiceId, model: cfg.ttsModel, text, code: normalizeLanguage(language), stream: true, signal });
+        for await (const chunk of pcmChunks(response)) {
+          started = true;
+          yield chunk;
+        }
+        return;
+      } catch (error) {
+        if (started || !canFallBack(error, signal)) throw error;
+        console.error(`voice: streaming ${cfg.ttsModel} failed (${message(error)}), using the full request`);
+      }
+      yield { mime: MP3_MIME, bytes: await speakFull(text, language, voiceId, signal) };
+    },
+  };
+}
+
+function scribe(cfg: VoiceConfig): Pick<VoiceProvider, "transcribe" | "transcribeFile" | "liveTranscription"> {
+  return {
     async transcribe(audio, mime) {
       const key = await elevenLabsKey(cfg.keyFile ?? null);
       const form = new FormData();
@@ -314,10 +372,6 @@ function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
       return { text, language: normalizeLanguage(parsed.language_code) };
     },
 
-    speak(text, language, voiceId, signal) {
-      return speakFull(text, language, voiceId, signal);
-    },
-
     async transcribeFile(path, mime, signal) {
       const key = await elevenLabsKey(cfg.keyFile ?? null);
       return elevenLabsTranscribeFile({ key, model: cfg.sttModel, path, mime, signal, api: cfg.api });
@@ -326,23 +380,6 @@ function elevenLabsVoice(cfg: VoiceConfig): IdentifiedVoice {
     liveTranscription() {
       const model = cfg.sttLiveModel ?? LIVE_MODEL;
       return model === "off" ? null : openLiveTranscription({ key: () => elevenLabsKey(cfg.keyFile ?? null), model });
-    },
-
-    async *speakStream(text, language, voiceId, signal) {
-      const key = await elevenLabsKey(cfg.keyFile ?? null);
-      let started = false;
-      try {
-        const response = await requestSpeech({ key, voiceId: voiceId || cfg.voiceId, model: cfg.ttsModel, text, code: normalizeLanguage(language), stream: true, signal });
-        for await (const chunk of pcmChunks(response)) {
-          started = true;
-          yield chunk;
-        }
-        return;
-      } catch (error) {
-        if (started || !canFallBack(error, signal)) throw error;
-        console.error(`voice: streaming ${cfg.ttsModel} failed (${message(error)}), using the full request`);
-      }
-      yield { mime: MP3_MIME, bytes: await speakFull(text, language, voiceId, signal) };
     },
   };
 }

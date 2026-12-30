@@ -1069,6 +1069,8 @@ describe("server files configuration", () => {
         CREW_CONFIG_DIR: join(dir, ".config/crew"),
         T3_HOME: join(dir, "t3"),
         CREW_ELEVENLABS_KEY_FILE: join(dir, "voice/eleven.txt"),
+        CREW_SPEECHIFY_KEY_FILE: join(dir, "voice/speechify.txt"),
+        CREW_PEER_KEY_FILE: join(dir, "peers/shared.txt"),
         CREW_APNS_KEY_FILE: join(dir, "push/apns.txt"),
         CLAUDE_CONFIG_DIR: join(dir, "code/account/.claude"),
         CREW_PROJECTS_DIR: join(dir, "code"),
@@ -1078,6 +1080,8 @@ describe("server files configuration", () => {
       assert.ok(policy.secretFiles.includes(join(dir, "code/account/.claude/.credentials.json")), "Claude's sign-in file is a secret file");
       for (const folder of [homedir(), tmpdir(), join(dir, "crew"), join(dir, "t3/projects/talk")]) assert.ok(policy.roots.includes(folder), folder);
       const check = (path: string) => checkPath(policy, join(dir, path));
+      assert.equal(check("voice/speechify.txt"), "denied");
+      assert.equal(check("peers/shared.txt"), "denied");
       assert.deepEqual(
         [
           ".config/crew/agents.json",

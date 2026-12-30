@@ -17,6 +17,10 @@ The technical contract is `docs/ARCHITECTURE.md`; the product intent is `SPEC.md
 - Optional: the GitHub CLI `gh`, logged in (`gh auth login`) as you. Then your own open pull requests (also those your agents open with your account) join the list on the "Tasks" tab; bots' and other people's do not. Without it the list simply has none.
 - For the iPhone app: an invitation to the TestFlight build (or your own Apple developer account to build it yourself, see "iPhone app").
 
+### Optional live demos
+
+Drawings work without a browser on the server. To let a bird demonstrate a running test app, keep the Playwright development dependency from `npm ci`, install its Chromium with `npx playwright install chromium`, and set `CREW_DEMO_APPS` in the Crew environment. For example, `CREW_DEMO_APPS='{"alpha":{"projects":4972}}'` lets Alpha demonstrate the test app at `http://127.0.0.1:4972`. The app and its API must share the same origin. Give each bird a separate disposable test backend with only synthetic data and external effects disabled. Crew isolates the browser session. The operator owns the test app's database and integrations. The empty default allows no demos.
+
 ## 1. Get the code and build the web app
 
 ```sh
@@ -45,8 +49,13 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_HOST` | Address the server listens on. Keep `127.0.0.1` and reach Crew through `tailscale serve` (step 7). `0.0.0.0` only behind a firewall that lets in nothing but Tailscale. | `0.0.0.0` |
 | `CREW_PORT` | HTTP port. Check it is free: `ss -ltnp`. | `4830` |
 | `CREW_HOME` | Crew's data: the chat database, the agents' memory, the agents you create in the apps, the CLI token, the audio cache. Back it up. | `~/crew` |
-| `CREW_ALLOWED_ORIGINS` | Comma-separated web addresses allowed to open Crew's WebSocket, e.g. your `https://<server>.<tailnet>.ts.net:8443`. The server's own address and `localhost` are always allowed. | none |
-| `CREW_ENVIRONMENTS` | Your Crew servers, for the switch above the agent list of the web page: comma-separated `Name=address`, e.g. `Work=https://box-a.<tailnet>.ts.net:8443,Home=https://box-b.<tailnet>.ts.net:8443`. Give every server the same list; the page marks the one it was loaded from and a click on another opens it. Fewer than two entries: no switch. | none |
+| `CREW_ALLOWED_ORIGINS` | Comma-separated web addresses allowed to open Crew's WebSocket, e.g. your `https://<server>.<tailnet>.ts.net:8443`. Always allowed: the server's own address in `CREW_ENVIRONMENTS`, this machine's host name with and without its domain, `localhost` and IP addresses. Any other name the WebSocket is reached by (a short MagicDNS name, another proxy name) is refused with 403 until you add that address here, so list every address your phone, Mac and browser use for this server; the start line `crew: ws hosts: …` shows the names it takes. The same names are taken for requests from your other Crew servers. | none |
+| `CREW_ENVIRONMENTS` | Your Crew servers, for the switch above the agent list of the web page: comma-separated `Name=address`, e.g. `Work=https://box-a.<tailnet>.ts.net:8443,Home=https://box-b.<tailnet>.ts.net:8443`. Give every server the same list, with the names and addresses your apps use: a server's own entry is a name its WebSocket takes, and servers that name each other differently refuse each other's signed requests. The page marks the one it was loaded from and a click on another opens it. Fewer than two entries: no switch. | none |
+| `CREW_ENVIRONMENT` | This server's name in `CREW_ENVIRONMENTS`. Each server needs its own name to join a cross-server meeting. | inferred from a single matching origin |
+| `CREW_FRONT_AGENT` | Agent ID of the server orchestrator. Saying “Switch to Work” chooses this bird every time. | the only eligible bird when there is one |
+| `CREW_PROJECT_ORCHESTRATORS` | Comma-separated project folder names and agent IDs, such as `Orbit=beta,Mobile=alpha`. Each named bird belongs to that project folder. | single eligible bird per folder |
+| `CREW_ADMIN_FROM` | Names from `CREW_ENVIRONMENTS` whose front agent may make, archive and remove projects on this server (`crew project … --on <this server>`). Needs `CREW_PEER_KEY_FILE` on both servers. | nobody |
+| `CREW_PEER_KEY_FILE` | The key your Crew servers sign their requests to each other with. Make it once with `mkdir -p ~/.config/crew/keys && openssl rand -base64 32 > ~/.config/crew/keys/peer.key && chmod 600 ~/.config/crew/keys/peer.key` and copy the same file to every server. Without it, project commands for other servers are off. | `~/.config/crew/keys/peer.key` |
 | `CREW_AGENTS` | The agents file. | `~/.config/crew/agents.json` |
 | `CREW_PROJECTS_DIR` | Where an agent you create in the apps gets its project folder (`<folder>/<agent id>`). | `~/projects` |
 | `CREW_GIT_AUTHOR` | `Name <email>` for a new agent's repository: the author of its first commit and the repository's own `user.name` and `user.email`, so its sub-agents commit as you. | none: git's own identity, else your owner name at `crew@localhost` for the first commit only |
@@ -61,12 +70,16 @@ Edit `~/.config/crew/crew.env`. The server and the `crew` command read it at sta
 | `CREW_MEMORY_MODEL`, `CREW_MEMORY_EFFORT` | The model and effort for that. | `claude-opus-5-6`, `high` |
 | `CREW_QUIET_HOURS` | Hours without keep-alive traffic, e.g. `23-07`. | none |
 | `CREW_ELEVENLABS_KEY_FILE` | File with the ElevenLabs key (or set `ELEVENLABS_API_KEY`). | `~/.config/crew/keys/elevenlabs.key` |
+| `CREW_VOICE` | Use `speechify` for spoken replies with ElevenLabs transcription. Use `fake` for offline tests. | `elevenlabs` |
+| `CREW_SPEECHIFY_KEY_FILE` | File with the Speechify key (or set `SPEECHIFY_API_KEY`). | `~/.config/crew/keys/speechify.key` |
 | `CREW_T3` | `talia` when your threads run in Talia instead of T3 Code (step 4). | empty: T3 Code |
 | `T3_HOME` | T3 Code's data folder, or Talia's. | `~/.t3`, with `CREW_T3=talia` `~/.talia` |
 | `T3_BIN` | The `t3` binary, or `talia`. | the one of the T3 version that runs, in `~/.t3/runtime/versions`; with `CREW_T3=talia` the installed `~/.local/share/talia-app/talia` |
 | `CREW_APNS_KEY_FILE`, `CREW_APNS_KEY_ID`, `CREW_APNS_TEAM_ID` | Push to the iPhone app (step 8). | none: push off |
 | `CREW_PR_QUERY` | The GitHub search for the pull requests on the "Tasks" tab, run with your `gh`; `off` turns it off. | `is:pr is:open draft:false archived:false author:@me` |
 | `CREW_USAGE` | The small usage indicators: how much of your Claude subscription limit and of your ElevenLabs credits is left, and the last 24 hours. Claude's comes from the Claude Code sign-in of the server's user (`~/.claude/.credentials.json`, or `CLAUDE_CONFIG_DIR`), ElevenLabs' from its key; `off` turns them off. | on |
+
+What `CREW_ADMIN_FROM` and the peer key do not protect against: Crew has no login, so whoever reaches a server's port can write to its agents as you, and every agent of a server runs as the same user, so it can read the key file and name another agent's thread. The front-agent rule and `CREW_ADMIN_FROM` keep honest agents and honest servers apart, and the peer key keeps strangers out of the requests between your servers; neither is a wall against an agent that has been turned or a device inside your network.
 
 Every other setting (models, timings, token limits) is in `docs/ARCHITECTURE.md`, section 3; the defaults are meant to stay.
 
@@ -101,6 +114,10 @@ Crew reads the file only at start: restart Crew after a change. Without the file
 You do not have to edit the file for every new agent. "New agent" in the web page, the iPhone app and the Mac app asks for a name, a look (the bird: body, colour, crest), what the agent does and, optionally, its character. Crew then makes `CREW_PROJECTS_DIR/<id>` a new git repository with a README and one commit (as `CREW_GIT_AUTHOR`, else your git identity, else your owner name), adds it to T3 as a project, sets the agent up without a restart and lets it greet you in its chat. Such an agent lives in `CREW_HOME/agents/<id>/` (`agent.json`, its area text in `area.md`, next to its rules and memory), not in the agents file, so back up `CREW_HOME`.
 
 An agent of either kind can get another look from its page, and "Archive agent" there takes it out of the apps without deleting anything: its chat, memory, project folder and T3 project stay, and "New agent" → Archived brings it back. A `"look": "<body>-<colour>-<crest>"` entry in the agents file (for example `"round-teal-gear"`) gives an agent from the file a bird too; without one the apps show its initials. The bodies, colours and crests are listed in `docs/ARCHITECTURE.md`, section 21.1.
+
+For a voice meeting across servers, use matching HTTPS addresses in `CREW_ENVIRONMENTS` and the same `CREW_PEER_KEY_FILE` on each server. Both servers need the continuous meeting protocol. Say “Switch to Work”, “Switch to project Orbit” or “Let me hear Beta on Work”. A question after the name goes only to that bird. Each bird keeps its own conversation. “Go ahead” invites the first bird with a raised hand. See section 31 of `docs/ARCHITECTURE.md` for the protocol and local audio test.
+
+The server's front agent, the one `CREW_FRONT_AGENT` names (without it project commands are off), can do this for you with `crew project create|list|archive|restore|remove`, and with `--on <Server>` on another of your servers whose `CREW_ADMIN_FROM` names this one (`docs/ARCHITECTURE.md`, section 33); it never archives or removes itself. `crew project remove` never deletes anything: it moves the folder to `CREW_PROJECTS_DIR/.trash/<id>-<yyyymmdd-hhmmss>`. Crew never empties the trash; when you are sure, delete an entry yourself (`rm -rf ~/projects/.trash/<entry>`), or bring it back with `crew project restore <id>`.
 
 `profiles/andrei/` in this repository is a complete real example: six agents and their area files.
 
@@ -157,14 +174,22 @@ ln -sf "$PWD/cli/crew.ts" ~/.local/bin/crew
 
 `node` must be on `PATH` inside T3 threads as well. `crew --help` lists the commands. The command reads `~/.config/crew/crew.env` for `CREW_HOME` and `CREW_PORT`, so keep those in the file and not only in the service.
 
-## 6. Voice (ElevenLabs)
+## 6. Voice
 
 ```sh
 install -m 600 /dev/null ~/.config/crew/keys/elevenlabs.key
 nano ~/.config/crew/keys/elevenlabs.key
 ```
 
-Put the key alone in that file. Never commit or print it. Without a key the apps show a banner and voice is off. `config/voices.json` is the voice catalogue (ElevenLabs voice ids); every agent gets its own voice, changeable in the web app.
+Put the key alone in that file. Never commit or print it. By default ElevenLabs handles both transcription and spoken replies. Each agent gets a voice from `config/voices.json`.
+
+### Speechify for spoken replies
+
+1. Keep the ElevenLabs key for live calls, voice messages and uploaded recording transcription. Save the Speechify API key alone in `~/.config/crew/keys/speechify.key` with permissions `600`.
+2. Set `CREW_VOICE=speechify` in `~/.config/crew/crew.env` and restart the server. Remove any ElevenLabs overrides of `CREW_TTS_MODEL`, `CREW_VOICE_ID` or `CREW_VOICES` when switching. Check that `/healthz` reports `"voice":"speechify"`.
+3. Choose a voice for each agent in Crew. The first default is Vasilisa. The Russian and English voices in `config/voices.speechify.json` use Simba 3.5. Calls stream 24 kHz PCM. Greetings and previews use cached MP3s.
+
+Speechify keys are read on each synthesis request. If Speechify refuses a request, Crew does not charge another provider for speech. Crew’s ElevenLabs meter continues to show ElevenLabs usage. Check Speechify usage in its own dashboard. Set `CREW_VOICE=elevenlabs` and restart to use the previous voices. Crew remembers each provider’s selections separately.
 
 ## 7. Run Crew as a service and reach it over Tailscale
 
@@ -177,7 +202,7 @@ sudo loginctl enable-linger "$USER"
 journalctl --user -u crew -n 20
 ```
 
-The log shows `crew: listening on http://127.0.0.1:4830 (…, 1 agents, owner Alex, settings /home/you/.config/crew/crew.env)`. A wrong setting stops the start with a one-line reason (`crew: cannot start: …`).
+The log shows `crew: listening on http://127.0.0.1:4830 (…, 1 agents, owner Alex, settings /home/you/.config/crew/crew.env)`. A wrong setting stops the start with a one-line reason (`crew: cannot start: …`). Another line, `crew: ws hosts: box.example.ts.net, box, loopback, any IP address`, lists the names the WebSocket takes; an app that never connects is using a name not in it (the server logs it as `ws-host-rejected`): add that address to `CREW_ALLOWED_ORIGINS`.
 
 HTTPS is needed for the microphone and notifications in the browser and for the iPhone app. `tailscale serve` gives the server a certificate on your tailnet; pick a port no other `tailscale serve` entry uses (`tailscale serve status`):
 
