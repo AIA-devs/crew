@@ -14,9 +14,11 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (71) - 2026-12-31
+
 ### Web and iPhone
 
-- On the web, iPhone and Mac, stay in one call as you ask for a bird by name or switch to another project or server.
+- On the web, iPhone and Mac, stay in one call as you ask for a bird by name or switch to another project or server. Meetings between servers require updated Crew servers with a shared peer key.
 - See which birds have a hand up and say “go ahead” to hear the first one, or call on any bird you choose.
 - Watch a bird draw a diagram or use a live test app, expand it to full screen and reopen the last presentation from its thumbnail.
 
