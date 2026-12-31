@@ -119,7 +119,11 @@ export class PresentationService {
     const { config, catalog } = this.deps;
     if (command === "demo" && body.op === "list") return { text: demoNames(config.demoApps, agentId, config.port).join("\n") || "No registered test apps." };
     if (command === "draw") {
-      if (body.op === "list") return { text: catalog.local.list(typeof body.query === "string" ? body.query : "") || "No matching visuals." };
+      if (body.op === "list") {
+        const query = typeof body.query === "string" ? body.query.trim() : "";
+        const layouts = ["strip", "grid", "table"].filter(key => key.includes(query.toLowerCase()));
+        return { text: [catalog.local.list(query), ...layouts].filter(Boolean).join("\n") || "No matching visuals." };
+      }
       if (body.op === "save") return { text: catalog.local.save(body.definition) };
       if (body.op === "pull") return { text: await catalog.pull(body.server) };
       if (body.op === "use" && typeof body.key === "string") body = { ...body, op: "add", svg: catalog.local.render(body.key, body.params) };

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import { type Browser, type BrowserType, chromium, type Frame, type Page, webkit } from "@playwright/test";
+import { buildDrawingPage, DRAWING_PAGE } from "../scripts/ios-drawing.ts";
+import { VisualLibrary } from "../server/presentation/library.ts";
 import { sheetPolicy } from "../server/sheet/runtime.ts";
 import { checkSvg } from "../server/sheet/svg.ts";
 import { makeApp, type TestApp } from "./helpers.ts";
@@ -63,6 +67,17 @@ function painted(frame: Frame, ms: number): Promise<boolean> {
   const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
   return Promise.race([paint, late]).catch(() => false).finally(() => clearTimeout(timer));
 }
+
+test("the Apple drawing page matches the shared renderer and authorizes only the bundled script", () => {
+  const html = readFileSync(DRAWING_PAGE, "utf8");
+  assert.equal(html, buildDrawingPage(), "run node --no-warnings scripts/ios-drawing.ts");
+  assert.doesNotMatch(html, /__CREW_|\b(?:src|href)\s*=/);
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(scripts.length, 1);
+  const hash = createHash("sha256").update(scripts[0][1]).digest("base64");
+  assert.ok(html.includes(`default-src 'none'; script-src 'sha256-${hash}';`));
+  assert.match(scripts[0][1], /function placeGridLabels\(/);
+});
 
 test("the sheet runtime is isolated from the app and each response uses a fresh nonce", async () => {
   const app = makeApp();
@@ -152,6 +167,39 @@ for (const engine of ENGINES) {
     after(async () => {
       await browser?.close();
       await app?.cleanup();
+    });
+
+    test("the bundled drawing opens offline and handles snapshots and updates at phone and desktop widths", async () => {
+      const library = new VisualLibrary(app.fx.home);
+      const grid = library.render("grid", { nodes: { 1: "App", 3: "API" }, links: [[1, 3, "Read"], [3, 1, "Reply"]] });
+      const strip = library.render("strip", { items: [2, 4, 8], index: true, at: 1, tag: "4 < 8" });
+      const table = library.render("table", { head: ["Item", "Qty"], rows: [["Pen", 2]] });
+      const page = await browser.newPage({ offline: true });
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      try {
+        await page.goto(DRAWING_PAGE.href);
+        for (const width of [390, 1280]) {
+          await page.setViewportSize({ width, height: width < 400 ? 330 : 800 });
+          for (const [svg, expected] of [[grid, "Reply"], [strip, "4 < 8"], [table, "Qty"]] as const) {
+            const layer = { id: "step", svg, at: 0 };
+            const message = svg === grid ? { type: "init", sheet: sheetOf([layer]), theme: THEME } : { type: "op", op: { kind: "replace", layer } };
+            await page.evaluate(m => {
+              const host = window as unknown as { crewSheet: { receive(message: object): void } };
+              host.crewSheet.receive(m);
+            }, { crewSheet: 1, ...message });
+            await page.locator("#crew-layers").getByText(expected, { exact: true }).first().waitFor({ timeout: FRAME_MS });
+            const outside = await page.locator("#crew-layers text").evaluateAll(nodes => nodes.filter(node => {
+              const rect = node.getBoundingClientRect();
+              return rect.width <= 0 || rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight;
+            }).map(node => node.textContent));
+            assert.deepEqual(outside, []);
+          }
+        }
+        assert.deepEqual(errors, []);
+      } finally {
+        await page.close();
+      }
     });
 
     test("its own walk drops every render bomb of the review that the server refuses, and paints at once", async () => {

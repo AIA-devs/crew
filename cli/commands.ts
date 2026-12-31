@@ -141,7 +141,10 @@ export const commandTable = (owner: string): Command[] => [
     help: `  crew draw [--new [title]|--on <share>] [--as id] [--say sentence] <svg>|-
   crew draw [--new [title]|--on <share>] [--as id] [--say sentence] use <key> [params JSON|-]
   crew draw --on <share> --focus <id|off> | --erase <ids> | --clear | --title <title> | --close
-  crew draw list [query] | save <generic geometry JSON|-> | pull <Server>`,
+  crew draw list [query] | save <generic geometry JSON|-> | pull <Server>
+  crew draw --new use strip '{"items":[2,4,8],"at":1}'
+  crew draw --new use grid '{"nodes":{"1":"A","3":"B"},"links":[[1,3,"Read"]]}'
+  crew draw --new use table '{"head":["Item","Qty"],"rows":[["Pen",2]]}'`,
   },
   {
     names: ["demo"],

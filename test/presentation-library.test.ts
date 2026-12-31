@@ -17,6 +17,24 @@ const DIAGRAM = {
 };
 
 describe("shared visual components", () => {
+  test("layouts keep text local, use valid SVG and reject invalid positions", () => {
+    const home = tempDir();
+    const library = new VisualLibrary(home);
+    const strip = library.render("strip", { items: [2, null, 8], at: 2, tag: "2 < 8" });
+    const grid = library.render("grid", { nodes: { 1: "A & B", 3: "API" }, links: [[1, 3, "Read"]] });
+    const table = library.render("table", { head: ["Item", "Qty"], rows: [["Pen", null]] });
+    for (const svg of [strip, grid, table]) assert.deepEqual(checkSvg(svg), { ok: true });
+    assert.match(strip, /2 &lt; 8/);
+    assert.match(grid, /A &amp; B/);
+    assert.match(table, />NULL<\/text>/);
+    assert.throws(() => library.render("strip", { items: [2, null], at: 1 }), UserError);
+    assert.throws(() => library.render("grid", { links: [[1, 10]] }), UserError);
+    assert.throws(() => library.render("grid", { nodes: { 1: "A" }, note: [1, "B"] }), UserError);
+    assert.throws(() => library.render("table", { head: ["A", "B"], rows: [[1]] }), UserError);
+    assert.deepEqual(library.exportDefinitions(), []);
+    assert.deepEqual(readdirSync(home), []);
+  });
+
   test("built-ins draw one minimal shape plus an optional escaped label and leave no trace on disk", () => {
     const home = tempDir();
     const library = new VisualLibrary(home);

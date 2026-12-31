@@ -81,3 +81,6 @@
 .presentation-foot .presentation-thumbnail { min-width: 0; padding-left: 4px; }
 .presentation-thumbnail .presentation-body { width: 53px; height: 33px; flex: none; border-radius: 8px; background: #15202a; }
 .presentation-thumbnail span:last-child { overflow: hidden; text-overflow: ellipsis; max-width: 12ch; }
+.meet:has(.presentation > .presentation-body > .presentation-drawing) .meet-captions:not(:empty) {
+  height: min(15dvh, 105px);
+}

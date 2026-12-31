@@ -58,7 +58,8 @@ struct PresentationPane: View {
     @ViewBuilder
     private func surface(_ share: LivePresentation, compact: Bool) -> some View {
         Group {
-            if let drawing = display.drawing(for: share), let url = model.webURL?.appendingPathComponent("sheet.html") {
+            if let drawing = display.drawing(for: share),
+               let url = Bundle.main.url(forResource: "PresentationSheet", withExtension: "html") ?? model.webURL?.appendingPathComponent("sheet.html") {
                 PresentationDrawing(renderer: url, drawing: drawing, frozen: share.frozen || compact)
             } else if let demo = display.demo(for: share) {
                 PresentationDemo(demo: demo, frozen: share.frozen, compact: compact)

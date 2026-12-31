@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { UserError } from "../errors.ts";
+import { layout } from "./scene.ts";
 import { checkSvg } from "../sheet/svg.ts";
 
 const SIZES = { node: [200, 100], decision: [200, 144], arrow: [160, 0], stack: [180, 130], bar: [240, 56], flow: [160, 0] } as const;
@@ -83,11 +84,23 @@ function draw({ shape, x, y, w, h, tone }: Part, label: string, override?: strin
     body = `<rect class="${shape === "bar" ? "soft" : "box"}" x="${x}" y="${y}" width="${w}" height="${h}"/>`;
   }
   if (label) {
-    const labelY = line ? cy + (cy >= 46 ? -26 : 26) : cy + (shape === "stack" ? rim / 2 : 0);
-    body += `<text class="${line ? "s" : "t"}" x="${cx}" y="${labelY}">${label}</text>`;
+    const vertical = line && Math.abs(h) > Math.abs(w);
+    const side = cx < 960 ? 1 : -1;
+    const shift = vertical ? side * 126 : 0;
+    const labelX = cx + shift;
+    const labelY = line ? Math.min(714, Math.max(36, cy + (vertical ? side * 36 : cy >= 88 ? -52 : 52))) : cy + (shape === "stack" ? rim / 2 : 0);
+    const space = line ? (vertical ? 196 : Math.max(140, Math.abs(w) - 16)) : shape === "decision" ? w * .68 : w - 24;
+    const fit = Math.floor(Math.min(space, 2 * Math.min(labelX, 1200 - labelX) - 16));
+    const size = line || h >= 56 ? 48 : 38;
+    body += `<text class="${line ? "s" : "t"}" x="${labelX}" y="${labelY}" font-size="${size}" data-fit="${fit}">${label}</text>`;
   }
   const shade = override ?? tone;
   return shade === "ink" ? body : `<g class="${shade}">${body}</g>`;
+}
+
+function checked(svg: string): string {
+  if (Buffer.byteLength(svg) > 16384 || !checkSvg(svg).ok) throw new UserError("Use short, plain labels.");
+  return svg;
 }
 
 export class VisualLibrary {
@@ -167,6 +180,8 @@ export class VisualLibrary {
 
   render(key: string, params: unknown = {}): string {
     if (typeof key !== "string" || key.length > 64) throw new UserError("Choose a visual key.");
+    const scene = layout(key, params);
+    if (scene !== null) return checked(scene);
     const builtIn = Object.hasOwn(SIZES, key);
     const allowed = ["x", "y", "scale", "tone", "label", "labels"];
     if (builtIn) allowed.push("w", "h");
@@ -187,7 +202,6 @@ export class VisualLibrary {
       fit(placed);
       return draw(placed, index < labels.length ? text(labels[index]) : "", tone);
     }).join("");
-    if (Buffer.byteLength(svg) > 16384 || !checkSvg(svg).ok) throw new UserError("Use short, plain labels.");
-    return svg;
+    return checked(svg);
   }
 }

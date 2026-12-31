@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { sheetPolicy } from "../../server/sheet/runtime.ts";
+import { sheetPolicy, sheetTemplate } from "../../server/sheet/runtime.ts";
 import type { RoomSeat } from "../../web/src/types.ts";
 import { expectFrame, frames, liveTracks, open, shot, trackMedia, trackPage } from "./helpers.ts";
 
@@ -23,7 +22,7 @@ async function start(page: Page, request: APIRequestContext, baseURL: string) {
   await page.route("**/sheet.html", (route) => route.fulfill({
     contentType: "text/html",
     headers: { "content-security-policy": sheetPolicy("meetingfixture") },
-    body: readFileSync(new URL("../../server/sheet/runtime.html", import.meta.url), "utf8").replaceAll("__CREW_NONCE__", "meetingfixture")
+    body: sheetTemplate().replaceAll("__CREW_NONCE__", "meetingfixture")
   }));
   await trackMedia(page);
   await open(page);

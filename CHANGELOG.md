@@ -14,6 +14,21 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (73) - 2026-12-31
+
+### Web and iPhone
+
+- Drawing steps appear faster, arrows are easier to see on small screens, and labels move out of the way of nearby lines.
+- The iPhone and Mac open drawings with a built-in viewer, saving a download when a bird starts presenting.
+
+### Web
+
+- Captions keep their own space so the diagram stays still while a bird talks.
+
+### Server and agents
+
+- Birds can draw connected blocks, sequences and tables with three new layouts on an updated server.
+
 ## 0.1.0 (71) - 2026-12-31
 
 ### Web and iPhone

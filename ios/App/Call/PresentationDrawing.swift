@@ -82,7 +82,11 @@ private struct DrawingWebView: UIViewRepresentable {
             loaded = false
             sent = nil
             attempts += 1
-            view.load(URLRequest(url: renderer, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12))
+            if renderer.isFileURL {
+                view.loadFileURL(renderer, allowingReadAccessTo: renderer)
+            } else {
+                view.load(URLRequest(url: renderer, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12))
+            }
         }
 
         func show(_ drawing: LiveDrawing, frozen: Bool, view: WKWebView) {

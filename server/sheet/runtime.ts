@@ -13,10 +13,13 @@ export function sheetPolicy(nonce: string): string {
   return `sandbox allow-scripts; default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; ${FRAME_ANCESTORS}`;
 }
 
+export function sheetTemplate(): string {
+  return sheetRuntime ??= readFileSync(SHEET_RUNTIME, "utf8").replace('"__CREW_LABELS__";', () => readFileSync(new URL("./labels.js", import.meta.url), "utf8"));
+}
+
 export function serveSheetRuntime(res: ServerResponse, head: boolean): void {
-  sheetRuntime ??= readFileSync(SHEET_RUNTIME, "utf8");
   const nonce = randomBytes(18).toString("base64");
-  const body = Buffer.from(sheetRuntime.split(SHEET_NONCE).join(nonce));
+  const body = Buffer.from(sheetTemplate().split(SHEET_NONCE).join(nonce));
   res.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "content-length": body.length,

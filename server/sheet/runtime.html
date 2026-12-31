@@ -68,6 +68,9 @@ html, body {
 #crew-layers .c2:not([color]) { color: var(--ok); }
 #crew-layers .c3:not([color]) { color: var(--warn); }
 #crew-layers .c4:not([color]) { color: var(--danger); }
+@media (max-width: 520px) {
+  #crew-layers :is(.arrow,.arrow2,.line):not([stroke-width],[stroke-width] *) { stroke-width: 5px; }
+}
 </style>
 </head>
 <body>
@@ -137,36 +140,19 @@ html, body {
   const GEOMETRY = ["d", "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "points", "pathLength"];
   const THEME = ["ink", "muted", "surface", "accent", "ok", "warn", "danger"];
   const PAINTED = "path, rect, circle, ellipse, line, polyline, polygon, text, tspan";
-  const BUDGET = 480;
-  const FADE = 120;
-  const OUT = 90;
-  const FOCUS = 110;
-  const CALM = 100;
-  const HEAD = 80;
-  const PULSE = 720;
-  const BREATHE = 1600;
-  const FLOW_SPEED = 0.06;
-  const DIMMED = 0.25;
-  const ITEMS = 80;
-  const AT_REST = 600;
-  const DASHES = 1000;
-  const SHEET_DASHES = 20000;
-  const BURST_OPS = 4;
-  const BURST_MS = 50;
-  const LARGE_REPLACE = 4096;
+  const BUDGET = 190, FADE = 95, OUT = 65, HEAD = 52;
+  const FOCUS = 110, CALM = 100, PULSE = 720;
+  const BREATHE = 1600, FLOW_SPEED = 0.06, DIMMED = 0.25;
+  const ITEMS = 80, AT_REST = 600;
+  const DASHES = 1000, SHEET_DASHES = 20000;
+  const BURST_OPS = 4, BURST_MS = 50, LARGE_REPLACE = 4096;
   const STAGE_DIAGONAL = Math.sqrt((1200 * 1200 + 750 * 750) / 2);
   const DRAW = "cubic-bezier(0.2, 0.3, 0.3, 1)";
   const EASE = "cubic-bezier(0.2, 0, 0, 1)";
-  const layers = new Map();
-  const moving = new Set();
-  let focus = null;
-  let pending = null;
-  let batchTimer = null;
-  let seq = 0;
-  let dashTotal = 0;
-  let lastOp = -Infinity;
-  let burstOps = 0;
-
+  const layers = new Map(), moving = new Set();
+  let focus = null, pending = null, batchTimer = null;
+  let seq = 0, dashTotal = 0;
+  let lastOp = -Infinity, burstOps = 0;
   let frozen = false;
   const calm = () => frozen || motion.matches;
 
@@ -295,6 +281,18 @@ html, body {
     head.outer.style.opacity = paint.opacity;
   }
 
+  "__CREW_LABELS__";
+  function fitText(states) {
+    const labels = states.flatMap(s => Array.from(s.group.querySelectorAll("text[data-fit]")).slice(0, 64));
+    const sizes = labels.map(el => el.getComputedTextLength());
+    labels.forEach((el, i) => {
+      const width = Number(el.getAttribute("data-fit"));
+      if (width >= 40 && width <= 1200 && sizes[i] > width) {
+        el.setAttribute("textLength", width);
+        el.setAttribute("lengthAdjust", "spacingAndGlyphs");
+      }
+    });
+  }
   function measure(state) {
     const seen = new Map();
     for (const element of state.group.querySelectorAll(PAINTED)) {
@@ -350,7 +348,7 @@ html, body {
       if (!entry || entry.hidden || !entry.length) continue;
       const hit = classed(line, state.group, "arrow", "arrow2");
       if (!hit) continue;
-      const size = Math.max(12, (entry.strokeWidth || 3) * 5.5);
+      const size = Math.min(entry.length * 0.45, Math.max(18, (entry.strokeWidth || 3) * 5.5));
       for (const atEnd of hit.classList.contains("arrow2") ? [false, true] : [true]) found.push({ line, atEnd, size, at: spot(line, entry.length, atEnd), paint: entry.paint });
     }
     return found;
@@ -393,7 +391,7 @@ html, body {
     if (!entry.length) return { element, mode: "fade", ms: FADE, opacity: entry.opacity };
     const dashed = entry.pattern && entry.pattern !== "none";
     if (dashed && element.hasAttribute("mask")) return { element, mode: "fade", ms: FADE, opacity: entry.opacity };
-    return { element, mode: dashed ? "mask" : "draw", ms: Math.min(280, 100 + 0.15 * entry.length), length: entry.length, width: entry.strokeWidth, opacity: entry.opacity };
+    return { element, mode: dashed ? "mask" : "draw", ms: Math.min(175, 72 + 0.105 * entry.length), length: entry.length, width: entry.strokeWidth, opacity: entry.opacity };
   }
 
   function schedule(items) {
@@ -405,7 +403,7 @@ html, body {
       const start = label ? shapeAt : at;
       if (!label) {
         shapeAt = start;
-        at += item.ms * 0.6;
+        at += item.ms * 0.4;
       }
       end = Math.max(end, start + item.ms);
       return { ...item, start };
@@ -612,6 +610,8 @@ html, body {
       fixBoxes(state.group);
       if (focus !== null && focus !== state.id) state.group.style.opacity = String(DIMMED);
     }
+    fitText(states);
+    if (typeof placeGridLabels === "function") placeGridLabels();
     const measured = states.map((state) => measure(state));
     const heads = states.map((state, index) => headsOf(state, measured[index]));
     states.forEach((state, index) => {
@@ -659,6 +659,7 @@ html, body {
       if (state) drop(state, ms);
     }
     if (focus !== null && ids.includes(focus)) setFocus(null, animate);
+    if (typeof placeGridLabels === "function") placeGridLabels();
   }
 
   function clear(animate) {
