@@ -49,6 +49,7 @@ export class Meetings {
   private readonly options: Options;
   private readonly calls: CallManager;
   private readonly rooms = new Map<string, Room>();
+  private ended?: Room;
   private readonly guests = new Map<string, Guest>();
   private readonly listeners = new Map<string, Set<() => void>>();
   private readonly assigned = new Map<string, { who: string; done?: () => void }>();
@@ -380,13 +381,14 @@ export class Meetings {
     try {
       const pending = room.pending;
       if (pending) await pending;
-      if (!this.has(id)) return true;
+      if (!this.has(id)) return false;
       if (!this.onLine(room, piece)) return true;
       if (Date.now() - room.refreshed >= 20_000) this.discover(room);
       let route = this.route(room, piece.text);
       if (room.discovery && ((route && "error" in route) || /^[^,;:!?]{1,90}[,;:]/u.test(piece.text) || /\bproject\b|проект/iu.test(piece.text))) {
         await room.discovery;
-        if (!this.has(id) || !this.onLine(room, piece)) return true;
+        if (!this.has(id)) return false;
+        if (!this.onLine(room, piece)) return true;
         route = this.route(room, piece.text);
       }
       if (route && "error" in route) piece.refused = route.error;
@@ -405,8 +407,9 @@ export class Meetings {
       if (!room.active) return false;
       await this.dispatch(room, { type: "words", id: key, text: piece.text, first: false, language, ...(piece.refused ? { refused: piece.refused } : {}) });
     } catch (error) {
+      if (!this.has(id)) return false;
       this.calls.quietInput(id, key);
-      if (this.has(id) && room.floor.floorVersion === piece.version && !this.calls.hearingNow(id)) this.signal(id, "quiet");
+      if (room.floor.floorVersion === piece.version && !this.calls.hearingNow(id)) this.signal(id, "quiet");
       this.calls.floorError(id, error instanceof UserError ? error.message : "I could not confirm delivery. Please check before repeating the instruction.");
     }
     return true;
@@ -428,11 +431,15 @@ export class Meetings {
   }
 
   speakerAt(id: string, version = 1): RoomSeat | null {
-    return this.rooms.get(id)?.spoke.get(version) ?? null;
+    return this.roomOf(id)?.spoke.get(version) ?? null;
+  }
+
+  private roomOf(id: string): Room | undefined {
+    return this.rooms.get(id) ?? (this.ended?.id === id ? this.ended : undefined);
   }
 
   sameSpeaker(id: string, version = 1): boolean {
-    const room = this.rooms.get(id);
+    const room = this.roomOf(id);
     const then = room?.spoke.get(version);
     return !!room && (room.same.has(version) || (!!then && same(then, room.floor.activeSpeaker)));
   }
@@ -538,6 +545,7 @@ export class Meetings {
     const room = this.rooms.get(id);
     if (!room) return;
     this.rooms.delete(id);
+    this.ended = room;
     this.onLeave?.(id);
     for (const member of room.members.values()) member.port.close();
   }

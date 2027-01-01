@@ -24,6 +24,7 @@ How to keep it:
 - Fixed: what you say while the connection is down is not lost: when the call is over, it goes as a voice message to the bird you were talking to, or Crew tells you that it was not sent.
 - Fixed: a phrase broken by a lost connection reaches the bird whole, and a slow connection in the middle of a phrase no longer makes the bird answer before you finish.
 - Fixed: when you switch birds in the middle of a phrase, the phrase goes to the bird you said it to.
+- Fixed: what you say right before you hang up reaches the bird, also when it was still being recognised.
 - Fixed: when a bird you switched to says goodbye, the call ends instead of saying that the connection broke, and every bird that was in the call notes what was decided.
 - Fixed: when a bird calls you while you talk to another one, its reason is in its chat.
 

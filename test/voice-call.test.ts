@@ -70,6 +70,7 @@ after(() => {
 });
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function scriptedVoice(options: { speakDelayMs?: number; failSpeak?: (text: string) => boolean; failTranscribe?: boolean; hold?: boolean } = {}): ScriptedVoice {
   const spoken: { text: string; language: string | null }[] = [];
@@ -1028,6 +1029,58 @@ describe("CallManager: Andrei calls", () => {
     const ended = h.agent().at(-1)!;
     assert.match(ended.text, /^\[Andrei · call ended\]\nHis last words before the call ended, unanswered: «И ещё, короче, э-э-э\.\.\.»\n/);
     assert.equal(h.calls().length, 1, "the cut-off words were not sent as a call turn after the end");
+  });
+
+  test("he speaks and hangs up at once: the call ends at once, and what was still being recognised reaches the agent with the call end, in the transcript too", async () => {
+    for (const recording of [true, false]) {
+      const h = harness({
+        voice: {
+          ...scriptedVoice(),
+          liveTranscription() {
+            const parts: Buffer[] = [];
+            return {
+              push: (pcm: Buffer) => void parts.push(pcm),
+              commit: async () => {
+                await pause(60);
+                return { text: Buffer.concat(parts).toString("utf8"), language: "ru" };
+              },
+              close: () => {},
+            };
+          },
+        } as unknown as ScriptedVoice,
+      });
+      const call = await h.begin();
+      h.manager.hearing(call.id);
+      if (recording) void h.manager.utterance(call.id, speech("Поставь сборку на ночь.", 60), "audio/wav");
+      else h.manager.streamAudio(call.id, "s1", Buffer.from("Поставь сборку на ночь."));
+      h.manager.end(call.id);
+      assert.equal(h.manager.get(call.id)!.status, "ended");
+      assert.deepEqual(h.agent(), []);
+      await waitFor(() => h.agent().length === 1);
+      assert.match(h.agent()[0]!.text, /^\[Andrei · call ended\]\nHis last words before the call ended, unanswered: «Поставь сборку на ночь\.»\n.*The call is over\./);
+      assert.ok(h.transcript(call.id).some(([who, text]) => who === "andrei" && text === "Поставь сборку на ночь."));
+      await pause(120);
+      assert.equal(h.agent().length, 1);
+    }
+  });
+
+  test("the recognition of his last words hangs: the agent hears of the end after five seconds, and the words follow when they come", async (t) => {
+    const h = harness();
+    const call = await h.begin();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    void h.manager.utterance(call.id, speech("Поставь сборку на ночь.", 9000), "audio/wav");
+    h.manager.end(call.id);
+    await settle();
+    t.mock.timers.tick(4999);
+    await settle();
+    assert.deepEqual(h.agent(), []);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(h.agent().length, 1);
+    assert.doesNotMatch(h.agent()[0]!.text, /last words/);
+    t.mock.timers.tick(4000);
+    await settle();
+    assert.deepEqual(h.agent().slice(1).map(({ text }) => text), ["[Andrei · call ended]\nHis last words before the call ended, unanswered: «Поставь сборку на ночь.»"]);
   });
 
   test("a live transcript Scribe marks as unfinished is held even without textual signs", async () => {

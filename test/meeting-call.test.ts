@@ -23,7 +23,10 @@ function liveTranscription() {
 
 async function oneServer(t: TestContext) {
   const port = await freePort();
-  const app = makeApp({ env: { CREW_PORT: String(port) }, overrides: { calls: (deps) => new CallManager({ ...deps, voice: { ...fakeVoice, liveTranscription } }) } });
+  const app = makeApp({ env: { CREW_PORT: String(port) }, overrides: { calls: (deps) => new CallManager({ ...deps, voice: { ...fakeVoice, liveTranscription, async transcribe(audio, mime) {
+    if (audio.toString().includes("медленно")) await new Promise((ok) => setTimeout(ok, 200));
+    return fakeVoice.transcribe(audio, mime);
+  } } }) } });
   t.after(() => app.cleanup());
   await app.listen();
   const threads = await boot(app);
@@ -55,12 +58,12 @@ async function oneServer(t: TestContext) {
   const { id } = await waitFor(() => frames.find((frame) => frame.t === "call" && frame.call.floor)?.call as CallView | undefined);
   const floor = () => calls.get(id)!.floor!;
   let made = 0;
-  const speak = (text: string, floorVersion = floor().floorVersion) => {
-    phrase(id, `phrase-${(made += 1)}`, text, floorVersion);
+  const speak = (text: string, floorVersion = floor().floorVersion, callId = id) => {
+    phrase(callId, `phrase-${(made += 1)}`, text, floorVersion);
   };
-  const press = async (agentId: Bird) => {
+  const press = async (agentId: Bird, callId = id) => {
     const clientId = `press-${(made += 1)}`;
-    send({ t: "call.switch", callId: id, to: { agentId }, clientId });
+    send({ t: "call.switch", callId, to: { agentId }, clientId });
     return waitFor(() => frames.find((frame) => frame.t === "ack" && frame.clientId === clientId));
   };
   const messages = (bird: Bird) => sentTo(app, threads[bird]).join("\n");
@@ -235,6 +238,42 @@ test("he taps another bird while he still speaks to the first: the phrase goes t
   await app.supervisor.poll();
   await waitFor(() => app.store.recentMessages("alpha", 50).some((message) => message.kind === "text" && String(message.body.text).includes("602")));
   assert.deepEqual(app.store.eventsOfKinds(["floor-error"], 10), []);
+});
+
+test("he hangs up while his last phrase is still being recognised: the bird he said it to gets it, also the one he had just left", async (t) => {
+  const { app, calls, threads, id, speak, press, send, messages, floor } = await oneServer(t);
+  const finish = async (...birds: Bird[]) => {
+    for (const bird of birds) app.fake.reply(threads[bird], "Понял.");
+    await app.supervisor.poll();
+  };
+  await press("beta");
+  const from = floor().floorVersion;
+  speak("Бете медленно 651.");
+  await press("alpha");
+  speak("Альфе медленно 652.");
+  send({ t: "call.end", callId: id });
+  await waitFor(() => calls.get(id)?.status === "ended");
+  assert.ok(from < floor().floorVersion);
+  assert.doesNotMatch(messages("alpha") + messages("beta"), /65[12]/);
+  await waitFor(() => messages("beta").includes("651"));
+  await finish("alpha", "beta");
+  await waitFor(() => messages("alpha").includes("652"));
+  assert.doesNotMatch(messages("alpha"), /651/);
+  assert.doesNotMatch(messages("beta"), /652/);
+  assert.match(messages("alpha"), /His last words before the call ended, unanswered: «Альфе медленно 652\.»\n.*The call is over/);
+  await finish("alpha", "beta");
+  send({ t: "call.start", agentId: "alpha", meeting: true, clientId: "next" });
+  const next = await waitFor(() => [...app.store.recentMessages("alpha", 50)].reverse().find((message) => message.kind === "call" && message.body.status === "active")?.body.callId as string | undefined);
+  await waitFor(() => calls.get(next)?.floor);
+  await press("beta", next);
+  speak("Бете медленно 653.", 2, next);
+  await new Promise((ok) => setTimeout(ok, 50));
+  send({ t: "call.end", callId: next });
+  await new Promise((ok) => setTimeout(ok, 300));
+  await finish("beta");
+  await waitFor(() => messages("beta").includes("653"));
+  assert.match(messages("beta"), /His last words before the call ended, unanswered: «Бете медленно 653\.»/);
+  assert.doesNotMatch(messages("alpha"), /653/);
 });
 
 test("the second bird says goodbye: the whole call ends, and each bird that was on the line is told once", async (t) => {
