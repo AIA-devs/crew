@@ -5,11 +5,12 @@ import UIKit
 struct CallScreen: View {
     let session: CallSession
     @Environment(CrewModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var captionHeight: CGFloat = 124
+    @ScaledMetric(relativeTo: .body) private var compactCaptionHeight: CGFloat = 76
+    @State private var size: CGSize = .zero
 
     private var calls: CallController { model.calls }
-
-    private var name: String { model.agentName(session.agentId) }
 
     private var call: CallView? {
         session.callId.flatMap { model.state.calls[$0] }
@@ -23,31 +24,59 @@ struct CallScreen: View {
         model.state.agent(session.agentId)?.activity
     }
 
-    private var since: Date? {
-        guard session.callId != nil else { return nil }
-        return CallSince.of(session, state: model.state)
+    private var arrangement: RoomArrangement {
+        RoomArrangement.of(width: Double(size.width))
     }
+
+    private var inRoom: Bool { session.room != nil || session.transfer != nil }
+    private var name: String { model.callName(session) }
+    private var since: Date? { CallClock.since(session, calls: model.state.calls) }
+    private var compact: Bool { inRoom && size.height < 900 }
 
     var body: some View {
         ZStack {
             CallStageBackground()
             VStack(spacing: 0) {
-                topBar
-                header
-                CallFigureView(agentId: session.agentId, name: name, phase: phase, look: model.state.agent(session.agentId)?.look, levels: levels)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.vertical, 6)
-                    .accessibilityHidden(true)
-                CallPhasePill(phase: phase, agentName: name, activity: activity, level: level)
-                    .padding(.horizontal, 24)
+                if inRoom {
+                    let layout = model.roomLayout(session, now: Date())
+                    CallStageTop(layout: layout, since: since, online: calls.connection == .open)
+                    ZStack {
+                        large(layout.large)
+                    }
+                    .frame(maxHeight: arrangement == .columns ? 300 : 280)
+                    .animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeInOut(duration: RoomStyle.motion), value: layout.large.agentId)
+                    CallPhasePill(phase: phase, agentName: layout.large.name, activity: activity, level: level)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 9)
+                    CallJoinedLine(transfer: session.transfer)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 7)
+                    groups
+                        .padding(.top, 12)
+                    Spacer(minLength: 6)
+                } else {
+                    topBar
+                    header
+                    CallFigureView(agentId: session.agentId, name: name, phase: phase, look: model.state.agent(session.agentId)?.look, levels: levels)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.vertical, 6)
+                        .accessibilityHidden(true)
+                    CallPhasePill(phase: phase, agentName: name, activity: activity, level: level)
+                        .padding(.horizontal, 24)
+                }
                 notices
                 middle
                     .padding(.horizontal, 28)
-                    .padding(.top, 18)
+                    .padding(.top, inRoom ? 10 : 18)
                 controls
-                    .padding(.top, 20)
+                    .padding(.top, compact ? 12 : 20)
                     .padding(.bottom, 16)
             }
+        }
+        .onGeometryChange(for: CGSize.self) { (proxy: GeometryProxy) in
+            proxy.size
+        } action: { (next: CGSize) in
+            size = next
         }
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea(.keyboard)
@@ -92,10 +121,32 @@ struct CallScreen: View {
         .accessibilityAddTraits(.isHeader)
     }
 
+    private func large(_ large: RoomLarge) -> some View {
+        VStack(spacing: 0) {
+            CallFigureView(agentId: large.agentId, name: large.name, phase: phase, look: large.look, levels: levels)
+                .frame(maxWidth: .infinity, minHeight: 96, maxHeight: .infinity)
+                .accessibilityHidden(true)
+            CallLargeInfo(large: large)
+                .padding(.horizontal, 24)
+        }
+        .id(large.agentId)
+        .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.asymmetric(insertion: .scale(scale: 0.88).combined(with: .opacity), removal: .scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity)))
+    }
+
+    private var groups: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { (context: TimelineViewDefaultContext) in
+            RoomGroupsView(layout: model.roomLayout(session, now: context.date), arrangement: arrangement, width: size.width) { (tile: RoomTile) in
+                CallHaptics.toggle()
+                calls.press(tile)
+            }
+        }
+        .frame(maxHeight: arrangement == .columns ? max(132, min(260, size.height * 0.3)) : nil)
+    }
+
     @ViewBuilder
     private var notices: some View {
         let other: CallView? = calls.otherRing
-        let offline: Bool = calls.connection != .open
+        let offline: Bool = calls.connection != .open && !session.moving
         if other != nil || offline {
             VStack(spacing: 10) {
                 if let other {
@@ -106,7 +157,7 @@ struct CallScreen: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.top, 14)
+            .padding(.top, inRoom ? 8 : 14)
             .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
@@ -118,8 +169,9 @@ struct CallScreen: View {
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
         } else {
             CallCaptionsView(captions: captions, status: status)
+                .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
-                .frame(height: captionHeight, alignment: .top)
+                .frame(height: compact ? compactCaptionHeight : captionHeight, alignment: inRoom ? .bottom : .top)
         }
     }
 
@@ -151,7 +203,7 @@ struct CallScreen: View {
                 calls.typeInChat()
             }
             Spacer(minLength: 4)
-            CallSolidButton(systemImage: "phone.down.fill", label: session.callId == nil ? "Cancel" : "End", fill: CallStyle.end, spoken: "End call") {
+            CallSolidButton(systemImage: "phone.down.fill", label: session.callId == nil && !session.moving ? "Cancel" : "End", fill: CallStyle.end, spoken: "End call") {
                 calls.end()
             }
         }
@@ -243,6 +295,7 @@ struct CallCaptionsView: View {
 struct CallProblemCard: View {
     let problem: MicProblem
     let agentName: String
+    var chatName: String? = nil
     @Environment(CrewModel.self) private var model
 
     var body: some View {
@@ -293,7 +346,7 @@ struct CallProblemCard: View {
             }
         } else {
             HStack(spacing: 10) {
-                Button("Type in chat") {
+                Button(chatName.map { "Chat with \($0)" } ?? "Type in chat") {
                     calls.typeInChat()
                 }
                 .buttonStyle(CallCardButtonStyle(prominent: false))

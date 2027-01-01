@@ -89,7 +89,9 @@ public struct CrewState: Hashable, Sendable {
                 sortedLists[agentId] = unique
                 starts[agentId] = CrewState.start(historyStart[agentId], in: unique)
                 for message in unique {
-                    if let call = message.call { calls[call.id] = call }
+                    if let call = message.call {
+                        calls[call.id] = call.keeping(calls[call.id] ?? self.calls[call.id])
+                    }
                 }
             }
             self.agents = AgentOrder.sorted(agents)
@@ -143,14 +145,14 @@ public struct CrewState: Hashable, Sendable {
         case .message(let message):
             upsert(message)
         case .call(let call):
-            calls[call.id] = call
+            calls[call.id] = call.keeping(calls[call.id])
         case .callPhase(let callId, let phase):
             phases[callId] = phase
         case .banner(let level, let text):
             banner = text.isEmpty ? nil : Banner(level: level, text: text)
         case .version(let web):
             webVersion = web
-        case .callAudio, .callStopAudio, .callMoved, .ack, .secretResult, .agentResult, .ping, .resume, .unknown:
+        case .callAudio, .callPresentation, .callStopAudio, .callMoved, .ack, .secretResult, .agentResult, .ping, .resume, .unknown:
             break
         }
     }
@@ -213,7 +215,7 @@ public struct CrewState: Hashable, Sendable {
         messages[message.agentId] = list
         historyStart[message.agentId] = CrewState.start(historyStart[message.agentId], in: list)
         if let call = message.call {
-            calls[call.id] = call
+            calls[call.id] = call.keeping(calls[call.id])
         }
         return isNew
     }

@@ -93,7 +93,7 @@ export class Segmenter {
     this.speechFrames = 0;
   }
 
-  private finish(): SegmentEvent {
+  finish(): SegmentEvent {
     const buffer = this.buffer;
     let speechFrames = 0;
     for (const entry of buffer) if (entry.speech) speechFrames += 1;

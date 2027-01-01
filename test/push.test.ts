@@ -116,7 +116,7 @@ function msg(fields: Partial<Message> & { body: any }): Message {
 }
 
 function call(fields: Partial<CallView>): CallView {
-  return { id: "c1", agentId: "alpha", direction: "out", status: "ringing", reason: "Deploy is stuck", startedAt: "2026-12-01T10:00:00.000Z", endedAt: null, transcript: [], ...fields };
+  return { id: "c1", agentId: "alpha", direction: "out", status: "ringing", reason: "Deploy is stuck", startedAt: "2026-12-01T10:00:00.000Z", firstAt: "2026-12-01T10:00:00.000Z", endedAt: null, transcript: [], ...fields };
 }
 
 type Run = { code: number | null; stdout: string; stderr: string };

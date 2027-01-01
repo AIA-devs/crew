@@ -59,6 +59,7 @@ server/config.ts          env and paths
 server/store.ts           Crew database
 server/t3/read.ts         read-only queries on T3's database
 server/t3/cli.ts          T3 CLI wrapper
+server/t3/host.ts         what differs between T3 Code and Talia: data folder, binary, arguments, tool names, links, the rules' extra section (section 4)
 server/t3/organize.ts     settles a thread through T3's own command API (section 4.1)
 server/t3/continuation.ts  pure: whether T3 goes on by itself with a run a restart cut off (section 4.2)
 server/held.ts            lets messages T3 holds back go on once nothing holds them on purpose (section 4.2)
@@ -150,10 +151,11 @@ Settings file: at start the server (`server/main.ts`) and the `crew` CLI read `<
 | home | `CREW_HOME` | `~/crew` |
 | host | `CREW_HOST` | `0.0.0.0` |
 | port | `CREW_PORT` | `4830` |
-| t3Home | `T3_HOME`, else `T3CODE_HOME` | `~/.t3` |
-| t3Bin | `T3_BIN` | none: the `t3` of the version that runs, looked up at every command (section 4, "Which `t3`") |
+| t3Home | `T3_HOME`, else `T3CODE_HOME` (not with Talia) | `~/.t3`; with Talia `~/.talia` |
+| t3Bin | `T3_BIN` | none: the `t3` of the version that runs, looked up at every command (section 4, "Which `t3`"); with Talia the installed `~/.local/share/talia-app/talia`, else `talia` on `PATH` |
 | t3Db | `T3_DB` | `<t3Home>/userdata/statev2.sqlite` |
-| t3Mode | `CREW_T3` | `real` (`fake` = in-memory fake T3) |
+| t3Mode | `CREW_T3` | `real` (`talia` = Talia, `fake` = in-memory fake T3) |
+| t3Host | `CREW_T3` | T3 Code; `talia` = Talia (section 4, "T3 Code or Talia"); Crew does not start with an unknown value |
 | claudeTranscripts | `CLAUDE_CONFIG_DIR` | `~/.claude`, plus `/projects`: Claude Code's session transcripts; the pre-tool hook reads only files under it (section 12.3) |
 | voiceMode | `CREW_VOICE` | `elevenlabs` (`fake` = fake provider) |
 | voiceId | `CREW_VOICE_ID` | `SAz9YHcvj6GT2YYXdXww` (River); used only when an agent has no voice (empty catalogue) |
@@ -203,6 +205,11 @@ Settings file: at start the server (`server/main.ts`) and the `crew` CLI read `<
 | workspace | `CREW_WORKSPACE` | every active agent's `projectRoot` (named by the agent), `projectsDir` ("Projects"), `<t3Home>/worktrees` ("Worktrees"), `<CREW_HOME>/agents` ("Agent memory") and `os.tmpdir()` ("Temp"), each only when it is a folder that passes the folder check: the places the apps' file browser shows and never leaves (section 13.6); rebuilt like `fileRoots`. Set: comma-separated folders (`~/` allowed) replace them (a folder equal to a default keeps its name, any other is named by its last part); empty or `off` turns folders off. A place outside `fileRoots` is dropped |
 | allowedOrigins | `CREW_ALLOWED_ORIGINS` | none: comma-separated origins (trailing `/` dropped, case ignored) a browser may open `/ws` from, besides no `Origin`, the request's own host and `localhost`/`127.0.0.1`/`[::1]`; any other origin gets `403` (event `ws-origin-rejected`) |
 | environments | `CREW_ENVIRONMENTS` | empty. The owner's Crew servers as comma-separated `Name=address` (http or https; other entries are dropped). `GET /api/environments` answers `{ ok, environments: [{ name, url }] }`; the web page and the apps show a switch above the agent list when there are two or more, mark the one they are connected to (same origin) and open or connect to another on a click. Every server carries the same list |
+| adminFrom | `CREW_ADMIN_FROM` | empty: nobody. Comma-separated names from `CREW_ENVIRONMENTS`, case ignored, whose front agent may run `crew project … --on <this server>` here (section 33). An unknown name stops the start: `CREW_ADMIN_FROM "<name>" is not one of CREW_ENVIRONMENTS (<names>)` |
+| environmentName | `CREW_ENVIRONMENT` | This server's configured name or the sole matching allowed origin |
+| frontAgent | `CREW_FRONT_AGENT` | The designated server orchestrator. Without a setting, only a single eligible bird can take the role |
+| projectOrchestrators | `CREW_PROJECT_ORCHESTRATORS` | Comma-separated project folder to agent mappings for meetings (section 31) |
+| peerKeyFile | `CREW_PEER_KEY_FILE` | `<configDir>/keys/peer.key`. At least 32 random bytes in base64, the same file on every server of one owner, mode 600. With it, requests between servers (`/api/handoff`, `/api/directory`, `/api/admin`) are signed and checked (section 33.3). Missing, empty, too short, unreadable or not a regular file: the server starts, event `peer-key-off` `{ reason, file }` once when `CREW_ENVIRONMENTS` names other servers, project commands for other servers are off, and handoff and directory work unsigned as before |
 | apnsKeyFile | `CREW_APNS_KEY_FILE` | none: path to the APNs auth key (`AuthKey_<id>.p8`); read when the first push is sent, never logged |
 | apnsKeyId | `CREW_APNS_KEY_ID` | none: the key id (JWT header `kid`) |
 | apnsTeamId | `CREW_APNS_TEAM_ID` | none: the Apple team id (JWT claim `iss`) |
@@ -261,7 +268,7 @@ interface T3 {
   messages(threadId: string, opts?: { runId?: string; afterCreatedAt?: string; limit?: number }): T3Message[];
   finalAssistantText(runId: string): string | null;
   finalAnswers(runId: string): { id: string; text: string; at: string; marked: boolean }[];
-  finishesAnswers(): boolean;             // the running T3 is 0.1.18 or newer
+  finishesAnswers(): boolean;             // the running T3 is 0.1.18 or newer, or Talia
   contextTokens(threadId: string): { used: number; max: number; compactsAt?: number } | null;
   compactions?(threadId: string): { id: string; runId: string | null; at: string; before: number | null; after: number | null }[];
   cacheExpiresAt(threadId: string): string | null;
@@ -292,9 +299,16 @@ Facts verified on claude-box on 2026-12-01 (T3 0.1.10):
 - Tables: `orchestration_v2_projection_threads` (thread_id, project_id, title, payload_json with `modelSelection`, `worktreePath`, `branch`, `lineage.parentThreadId`), `orchestration_v2_projection_runs` (run_id, thread_id, ordinal, status, requested_at, completed_at), `orchestration_v2_projection_messages` (message_id, thread_id, run_id, role, streaming, created_at, payload_json with `text`; T3 also keeps some of the model's thinking here as `assistant` rows whose message_id contains `%3Athinking%3A`, and `messages` and `finalAssistantText` leave them out (since 2026-12-02: in the call of 16:37 Crew spoke such a thinking summary aloud, in English), while `lastActivity` counts them, because the watchdog reads it as a sign that a sub-agent is alive; while a text block is being written its row has `streaming = 1` and T3 updates its text every few hundred milliseconds), `orchestration_v2_projection_provider_turns` (thread_id, ordinal, status, payload_json with `tokenUsage: { usedTokens, maxTokens }` = current context size), `orchestration_v2_projection_runtime_requests` (thread_id, kind `command`/`user_input`, status, payload_json), `projection_projects` (project_id, title, workspace_root, deleted_at).
 - Run statuses seen: completed, failed, interrupted, cancelled, rolled_back, running. Treat anything not terminal as active.
 - The final answer of a turn is the last `assistant` message with that `run_id`. Earlier ones in the same run are narration and are ignored, except those T3 marks as whole answers: the `assistant_message` turn item with that `messageId` has `phase: "final_answer"`. T3 0.1.18 marks a Claude reply when the turn goes on after it only for a message that arrived while it was being written (T3 0.1.10 cut such a reply off instead), for a stop hook, or when it was sent with Claude's `SendUserMessage`; the Codex adapter of both versions marks its answers. `finalAnswers(runId)` returns the marked ones and the last text, in order, each once; who reads them: section 10, steps 2 and 3. `finishesAnswers()` says whether the T3 that runs is 0.1.18 or newer (checked on 0.1.10 and 0.1.18 only, not on the versions between): then the line above a message put into a running turn tells the agent not to repeat an answer that stands finished above it. Without that sentence real agents gave the whole first answer again (2026-12-26). It is for the chat; in a call an answer written before the agent had read his next words is not said at all (12). `finalAssistantText(runId)`, the last text alone, is for what is no answer: a limit or login text, a control turn, the memory pass.
-- Thread link: `https://app.t3.codes/threads/<environment-id>/<encodeURIComponent(threadId)>`, environment id in `~/.t3/userdata/environment-id`. `t3 thread send --json` also returns `link`.
+- Thread link (Talia: `https://app.talialabs.dev/…`): `https://app.t3.codes/threads/<environment-id>/<encodeURIComponent(threadId)>`, environment id in `~/.t3/userdata/environment-id`. `t3 thread send --json` also returns `link`.
 - CLI: `t3 thread start <projectRoot> - --title <t> --json [--model <slug>] [--worktree <base> --branch <name>]` with the message on stdin, returns `{threadId, runId, status, ...}` (without `--wait` it returns at once). `t3 thread send <threadId> - --json` (message on stdin) returns `{threadId, link, messageId, runId, status, delivery}`; a busy thread gets the message as its next turn. Each CLI call costs about 1.8 s of CPU, so the CLI is used only to write, never to poll. About 1.45 s of each call is loading the `t3` binary before it reads stdin, so while the command API (4.1) is not working and a call is active, Crew keeps one `t3 thread send --json <threadId> -` process per calling agent already started and waiting on stdin (`prewarmSend`); the next send to that thread writes its message there and returns in about 0.3 s instead of 1.75 s. A used process is replaced at once; the warm process is killed when the call ends, the agent's thread changes, after 10 minutes unused, or on shutdown. A killed process or one whose stdin closes empty sends nothing.
 - **Which `t3`** (`server/t3/runtime.ts`): T3 downloads newer versions into `<t3Home>/runtime/versions` without switching to them (from 0.1.17 on by itself), and a command line newer than the running server is refused (`ServerOwnsDatabaseError`) or, with no server running, migrates T3's database. So Crew looks at every command into `server-runtime.json` next to T3's database, which the server writes when it is up and removes at a clean stop: `pid` must be alive (a killed server leaves the file), and `serverVersion` names the folder. With no server alive Crew starts no `t3` at all, not even to end its own session when it stops itself: the command fails with `T3 is not running` and what waits is tried again later. `T3_BIN` replaces the binary, not that check. Only when a live server names no version, or one without a folder, is it the newest folder (numeric order), else `t3` on `PATH`. A warm send process of another version is replaced.
+- **T3 Code or Talia** (`server/t3/host.ts`, since 2026-12-27): Talia is another server with T3 Code's interface: the same database, commands, WebSocket and `server-runtime.json` (`serverVersion` is the T3 Code version it matches), so `server/t3/` drives both with the same code. `CREW_T3=talia` chooses it, T3 Code is the default. Everything that differs is one `T3Host` value, and nothing else asks which of the two runs:
+  - `home` and `bin`: section 3. The installed program is resolved to its version's own path, so that a warm send process of an older version is replaced. `args`: `--base-dir <t3Home>` on every command, because Talia reads no `T3CODE_HOME`.
+  - `finishesAnswers`: always true for Talia, which behaves like the 0.1.18 nightly it follows while its `serverVersion` says 0.1.17, as that nightly's does.
+  - `tool`: Talia's agents see the server's tools as `mcp__talia__thread_read`, not `mcp__t3-code__t3_thread_read`. The rules write such a name as `{{t3:thread_read}}`, Crew's messages take it from `tool()`. Talia's database keeps T3 Code's names, so what Crew reads there (17.3, `send_to_user`) is the same. A rule for `mcp__t3-code__…` in the Claude Code settings an instance is started with (`config/super-agent.settings.json`) holds for Talia's name too: Talia carries it over.
+  - `origins`: the first is where thread links point, and links of all of them are understood.
+  - `rules`: a section behind the shared rules and the sub-agents' preamble that says that T3 means Talia; empty for T3 Code. It counts for the rules' version, so changing the setting tells running contexts (section 8.7).
+  - The setting is not guessed from the running server: Crew needs the data folder before it can look for one, and renders the rules also while none runs.
 - Threads started this way run in runtime mode `full-access`. Effort (verified 2026-12-01 on the Claude processes' `--effort` argument): `t3 thread start --provider --model` records the selection without options (the CLI has no effort flag), and T3 then uses the model catalog's default effort, which is `medium` for Opus 5.5 and Fable 5.2 (Opus 5.6 is not in the catalog yet, so its default there is not known). Without `--provider/--model` T3 uses the project's default selection (`projection_projects.default_model_selection_json`), else `defaultModelSelection` in `settings.json` (Andrei's: Opus 5.5, `xhigh`), options included. A selection changed later with `thread.model-selection.set` is applied by T3 inside the running process from the next turn on; the run already started keeps the effort it was launched with. Model slugs: `claude-opus-5-6` (Crew's default since 2026-12-21), `claude-fable-5-2`, and `claude-sonnet-5-6` for `crew bg` (since 2026-12-22). T3's model catalog (`userdata/model-manifest.json`, fetched from T3's servers) did not list `claude-opus-5-6` on 2026-12-21; T3 passes the slug and the effort through anyway: checked on throwaway threads, a new thread opens with `model: claude-opus-5-6` and the effort, a switch in a running session goes as `query.set_model` plus `query.apply_flag_settings` with the `effortLevel`, and the API answers as `claude-opus-5-6`, with the same 1M context window and 400k auto-compact threshold as Opus 5.5. Without a catalog entry T3 does not offer fast mode for it, which Crew does not use. `claude-sonnet-5-6` was not in the catalog on 2026-12-22 either and goes through the same way: a `crew bg` style start on `claudeSub` and on `claudeMicro1` answered as `claude-sonnet-5-6` at effort `high`. A sub-agent keeps the model its thread started on: `crew sub send` sends no model and a move to another instance carries the thread's own, so a new default reaches only sub-agents started after it.
 - `startThread` with `effort` (sub-agents always pass it, `xhigh` for `crew sub start`, and `subProvider` as the instance when it is set) creates the thread through the command API (section 4.1) instead of the CLI, so the first turn already runs at that effort: for a worktree start Crew first adds the worktree itself as T3 does (`git branch <branch> <base>`, `git worktree add <~/.t3/worktrees>/<project folder name>/<branch with / as -, at most 23 bytes>-<16 hex>`; no project has worktree setup scripts), then dispatches `thread.create` (thread id `crew:<uuid>`, `modelSelection` `{instanceId, model, options: [{id: "effort", value}]}`, `runtimeMode` `full-access`, `interactionMode` `default`, `branch`, `worktreePath`, `createdBy` `user`, `creationSource` `server`) and `message.dispatch` (`messageId` `crew:<uuid>`, `dispatchMode` `start_immediately`), and finds the run by its `userMessageId` (up to 10 s). If `thread.create` is refused, the worktree and branch Crew added are removed and the CLI start below is used, with the refusal in `selectionError` (event `subagent-effort-failed`). If the thread exists but `message.dispatch` fails without a run, the brief goes with `t3 thread send`. Verified live on 2026-12-01: a worktree thread created this way ran its Claude process with `--effort=xhigh` from the first turn.
 - CLI fallback: when T3's default for that project equals the wanted selection, Crew starts without `--provider/--model` (first turn at that effort, recorded with its options); otherwise it passes them and then sends `thread.model-selection.set`, which T3 applies from the next turn on. Without an `effort` a thread's first turn runs at the catalog default, `medium` for Opus 5.5 and Fable 5.2 (checked on 2026-12-02: `isDefault` in `~/.t3/userdata/model-manifest.json`). Since 2026-12-18 super agents pass one too, the effort of the turn the new context starts with (section 4.1, "Effort per turn"), so their start goes through `thread.create` like a sub-agent's; a refused create falls back to the CLI as above, with event `agent-effort-failed`.
@@ -551,7 +565,7 @@ Every message to a super agent goes through the `outbox`, one at a time per agen
 
 ### 8.6 RULES.md
 
-`RULES.md` is rendered from `agents/SHARED.md` + the agent's area file (`identity`, section 3) with placeholders `{{name}}` (the display name: the alias the owner gave, else the configured name), `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}`, `{{provider}}`, `{{subProvider}}` (the agent's `subProvider`, else `CREW_SUB_PROVIDER`, else `claudeAgent`), `{{crewMaintainer}}` (the id of the agent with `maintainsCrew` when that is another agent, else empty), `{{owner}}` (the owner's name, section 3) replaced. Before that, sections are kept or dropped (`renderSections`, added 2026-12-10): `{{#flag}}…{{/flag}}` keeps its text when the flag is set, `{{^flag}}…{{/flag}}` when it is not, innermost first, so sections can nest; markers on lines of their own take their line breaks with them, and a dropped section leaves no run of blank lines. The flags are `maintainsCrew` (this agent has `maintainsCrew`) and `crewMaintainer` (another agent has it); a section with any other name stays as written. `SHARED.md` uses them for "When Crew itself gets in your way": every agent but the one that maintains Crew gets it, with `crew tell <crewMaintainer>` when there is one and the owner's list to discuss when there is none. With an alias the line `Andrei named you <alias>; your area is <projectName>.` follows the title line; with a character the rules end with `## Your character (set by Andrei)`, the line `It colours how you speak and write to Andrei; it never changes the rules above.` and the text. It is re-rendered on every server start and on every change of the name or character, and pasted into every bootstrap. Its version is the first 16 hex characters of the SHA-256 of `agents/SHARED.md` and the area file as written, before the placeholders are filled, plus which agent maintains Crew when one does (`Agents.rulesVersion`), read when a context starts and on every poll; a new name or character does not change it, since the `[Crew · profile]` event carries those (section 17). A context on another version gets the change with its next message (8.7). The sub-agent preamble (`agents/SUBAGENT.md`) gets the display name for `{{name}}` too, and one more flag when the brief is built: `ownProfile`, set when the sub-agent starts on a Claude instance with a profile folder of its own (section 25).
+`RULES.md` is rendered from `agents/SHARED.md` + the agent's area file (`identity`, section 3) with placeholders `{{name}}` (the display name: the alias the owner gave, else the configured name), `{{id}}`, `{{projectRoot}}`, `{{memoryDir}}`, `{{provider}}`, `{{subProvider}}` (the agent's `subProvider`, else `CREW_SUB_PROVIDER`, else `claudeAgent`), `{{crewMaintainer}}` (the id of the agent with `maintainsCrew` when that is another agent, else empty), `{{owner}}` (the owner's name, section 3) and `{{t3:<tool>}}` (the name agents see for a tool of T3, section 4, "T3 Code or Talia") replaced. Before that, sections are kept or dropped (`renderSections`, added 2026-12-10): `{{#flag}}…{{/flag}}` keeps its text when the flag is set, `{{^flag}}…{{/flag}}` when it is not, innermost first, so sections can nest; markers on lines of their own take their line breaks with them, and a dropped section leaves no run of blank lines. The flags are `maintainsCrew` (this agent has `maintainsCrew`) and `crewMaintainer` (another agent has it); a section with any other name stays as written. `SHARED.md` uses them for "When Crew itself gets in your way": every agent but the one that maintains Crew gets it, with `crew tell <crewMaintainer>` when there is one and the owner's list to discuss when there is none. With an alias the line `Andrei named you <alias>; your area is <projectName>.` follows the title line; with a character the rules end with `## Your character (set by Andrei)`, the line `It colours how you speak and write to Andrei; it never changes the rules above.` and the text. It is re-rendered on every server start and on every change of the name or character, and pasted into every bootstrap. Its version is the first 16 hex characters of the SHA-256 of `agents/SHARED.md` and the area file as written, before the placeholders are filled, plus which agent maintains Crew when one does and, with Talia, its extra section (`Agents.rulesVersion`), read when a context starts and on every poll; a new name or character does not change it, since the `[Crew · profile]` event carries those (section 17). A context on another version gets the change with its next message (8.7). The sub-agent preamble (`agents/SUBAGENT.md`) gets the display name for `{{name}}` too, and one more flag when the brief is built: `ownProfile`, set when the sub-agent starts on a Claude instance with a profile folder of its own (section 25).
 
 ### 8.7 Changed rules in a context that goes on
 
@@ -675,7 +689,7 @@ How a command line is read (`readCommand` in `cli/commands.ts`, since 2026-12-22
 | `crew sub send <id> <text>` / `-` | Delivers it now with a steered send (4.1, since 2026-12-11): a sub-agent whose turn runs gets it in that turn at once, under the line `(sent while your turn was running: act on it in this turn, and answer in this turn's final text what it asks; it needs no confirmation. Tool calls just above …)` (prints `delivered to <id> into its running turn`, event `subagent-steered` with `threadId`, `into`); an idle one starts a turn with it (`delivered to <id>`); a turn that waits on a T3 prompt or request, which can take no message, gets it held by Crew (since 2026-12-11): a `send` row in `subagent_queue` (prints `held for <id>: its turn waits on <a T3 prompt (secret_request) | a T3 <kind> request> and takes no message now; Crew puts it into that turn as soon as the turn can take it, or starts a turn with it if the turn ends`, event `subagent-send-held` with `threadId`, `reason`, `held`); the queue pump (section 10, step 6) delivers held rows on every poll once the turn can take them: steered into the same turn once the prompt is answered, or as a new turn once the turn has ended; a later send while one is held is held behind it and they go as one message, in order. `crew sub list` shows `running, <n> message(s) held until its turn can take them`. A send T3 queues itself (a run that is finishing, `waiting`; a `queued` run with no active run; a steer T3 refused and the CLI fallback queued) prints `delivered to <id>; T3 holds it until the current turn ends`, event `subagent-send-waiting`. The result's `delivery` is `steered`, `delivered`, `held`, `waiting` or `queued` (`heldFor` with `held`). A target whose thread T3 is still starting gets it queued: `queued for <id> (it starts shortly)`; it is delivered right after the start. Never fails because sub-agents are busy. A linked thread is refused (409, `<id> is a linked thread: Crew only follows it and never writes to it. Reach it through whoever started it.`). A sub-agent whose context (`T3.contextTokens().used`) is above `subSendMaxTokens` (400k) is refused too unless `--force` comes first or right after the id (Andrei, 2026-12-02 14:11: no new task to a huge sub-agent; audit finding 2): 409 with `Not sent: <id> «<title>» holds <N>k tokens of context (over 400k). …`, the advice to start a fresh sub-agent (`crew sub start … --task <its task>`, brief from the task file and `crew sub show`) and to resend with `--force` only what continues its current work (an answer it waits for, a correction); event `subagent-send-refused` (`threadId`, `tokens`, `max`). A queued sub-agent and a context that cannot be read are not checked. A closed sub-agent whose worktree Crew removed takes nothing, `--force` included (409, `… is closed and its worktree was removed, so it cannot work again. Start a fresh sub-agent …`). |
 | `crew sub instance [<name> [<next>…]\|--reset]` | The T3 provider instance new sub-agents and `crew bg` jobs of this agent start on (section 25). Alone it prints that instance, whether the agent chose it, its own chain if it has one, and every Claude instance of T3 with its profile folder and usage left. With a name it stores the choice (`agents.sub_provider`), with several a chain of its own (section 26); `--reset` clears it. Refused: an instance T3 does not have, and one that is not a Claude instance. |
 | `crew sub switch <id> <instance>` | Moves a sub-agent's thread to another Claude instance between turns, keeping its model and effort; one paused by a usage limit continues there at once, one whose turn runs is refused (section 25). |
-| `crew sub link <thread id or T3 link> [--task <slug>] [--title <t>]` | Follows a thread started outside Crew as a linked thread of this agent (`subagents.linked = 1`, state `active`). Takes a thread id, an `https://app.t3.codes/threads/<env>/<id>` link or a `t3-thread://v2/<env>/<id>` link. Its terminal runs are marked processed, so only later turn ends are forwarded. Prints `<id> linked «<title>» · task <slug> · <status>`. Refused: a super agent thread, another agent's or an own (not linked) sub-agent, a missing, archived or deleted thread. An already followed thread is returned as it is; a linked one marked done or stopped becomes active again. |
+| `crew sub link <thread id or T3 link> [--task <slug>] [--title <t>]` | Follows a thread started outside Crew as a linked thread of this agent (`subagents.linked = 1`, state `active`). Takes a thread id, an `https://app.t3.codes/threads/<env>/<id>` link (with Talia also `https://app.talialabs.dev/…`) or a `t3-thread://v2/<env>/<id>` link. Its terminal runs are marked processed, so only later turn ends are forwarded. Prints `<id> linked «<title>» · task <slug> · <status>`. Refused: a super agent thread, another agent's or an own (not linked) sub-agent, a missing, archived or deleted thread. An already followed thread is returned as it is; a linked one marked done or stopped becomes active again. |
 | `crew sub list` | One line per sub-agent: id, state (with `· linked` for a linked thread), running (with the count of messages Crew holds for it) / idle, waits for a message / idle, waits for its own background work (`T3.backgroundTasks` above zero; since 2026-12-24) / idle, parked[: <reason>] (section 11) / queued, task, last activity, title. |
 | `crew sub show <id> [--messages N]` | The sub-agent's latest messages (default 6), each cut at 1500 chars. |
 | `crew sub park <id> [--reason <text>]` | For a sub-agent that idles by design until events reach it (a lead waiting for its pipeline): the watchdog stops reporting it idle until its next report, so a turn that ends `(silent)` keeps the park (section 11). Prints `<id> «<title>» parked: the watchdog does not report it idle until its next report; a stuck or failed run is still reported`. Refused: a linked thread (never reported idle), one still starting, done or stopped. Parking again replaces the reason. |
@@ -1779,7 +1793,7 @@ Server → the sender: `{ t: "agent.result", nonce, ok: true, agentId }` or `{ t
 
 ### Voice chats with a T3 Code thread
 
-`newAgent.voiceChats` advertises the Voice chat option on web, iPhone and Mac. A standalone voice chat uses the usual agent creation flow with a default discussion role when the form's description is empty. A linked voice chat includes `threadUrl` in `agent.create`. Crew parses a copied `https://app.t3.codes/threads/<environment>/<thread>` link and resolves it on its configured T3 Code server. The source needs a stable turn that T3 can fork.
+`newAgent.voiceChats` advertises the Voice chat option on web, iPhone and Mac. A standalone voice chat uses the usual agent creation flow with a default discussion role when the form's description is empty. A linked voice chat includes `threadUrl` in `agent.create`. Crew parses a copied `https://app.t3.codes/threads/<environment>/<thread>` link (with Talia also `https://app.talialabs.dev/…`) and resolves it on its configured T3 Code server. The source needs a stable turn that T3 can fork.
 
 Crew asks T3 for a native `thread.fork` from the latest stable point. It records both thread IDs in the agent definition and binds the Crew chat to the copy in its store. The copy inherits the source's workspace and model through T3. T3 transfers context using its provider's fork or portable handoff path. The linked voice chat keeps the same copy across calls, restarts and Crew archive/restore. Crew uses the copy for both voice and text and skips its usual context rotation for that chat.
 
@@ -2141,3 +2155,424 @@ Rules and brief are never cut; the messages give way.
 **Events.** `subagent-reminded` `{ threadId, how: "hook" | "message", instance, upTo, total, brief, messages, passages, parts, all, full, quoted, leftOut, otherThreads, briefInFile? }` (`total` to `passages` in characters, `all` to `otherThreads` counts of messages); `subagent-remind-failed` `{ threadId, how, instance, parts, delivered }` when a hook got only some of the parts (or `error`); `compact-hook-error`.
 
 `COMPACTIONS_SQL` orders by `+ordinal`: with a plain `ordinal` SQLite walks all items of the thread, up to 6 s on a long one, instead of using T3's index on `(thread_id, type, status)` (under 10 ms).
+
+## 30. Call transfers between agents and servers, and the directory (added 2026-12-17)
+
+Clients that do not request a meeting can follow a transfer between agents, threads or servers. Section 31 describes the continuous meeting protocol.
+
+### 30.1 Terms and settings
+
+- A **leg** is one `CallView`: one agent on one server. A transfer ends the leg it leaves and opens the next one. **Local**: both legs on this server. **Remote**: the next leg is on another server of `CREW_ENVIRONMENTS`.
+- `environmentName` (`CREW_ENVIRONMENT`): this server's own name in `CREW_ENVIRONMENTS`. Unset: the one entry of `CREW_ENVIRONMENTS` whose origin is among `CREW_ALLOWED_ORIGINS`; none or several → `null`. A name that is not in the list stops the start: `CREW_ENVIRONMENT "<name>" is not one of CREW_ENVIRONMENTS (<names>)`. With `null` remote transfers are off in both directions (30.5, 30.6) and `/api/directory` answers `environment: null`.
+- `frontAgent` (`CREW_FRONT_AGENT`): the id of the agent that takes a remote transfer naming no agent, and the last resort of `crew transfer back`. Unset: the only active agent when there is exactly one, else none. An id that is no active agent is treated as unset (event `front-agent-missing` once at start).
+- `CallManager` timings (constructor options, for tests): `handoverMaxMs` 12 000, `followTimeoutMs` 8 000, `claimTimeoutMs` 30 000, `openWaitMs` 20 000.
+
+### 30.2 CallView and frames
+
+```ts
+type CallPeer = { agentId: string; name: string; callId?: string; environment?: { name: string; url: string }; ticket?: string };
+type CallOrigin = CallPeer & { note: string | null };
+type CallView = { …section 12.1…; from?: CallOrigin; to?: CallPeer };
+```
+
+- `from`: on a leg a transfer opened, who handed it over. `from.callId` for a local transfer (the leg it replaces), `from.environment` for a remote one. `from.note` is the handing agent's note.
+- `to`: on a leg a transfer ended (its status is `ended`). Local: `to.callId`, the next leg on this server. Remote: `to.environment` and `to.ticket`. A ticket is 128 random bits that `Transfers` (30.5) maps to the pre-opened leg; it is good for one claim and dies with the leg. A call id is never a ticket.
+- `name` is the agent's display name at that moment. Both fields are absent on every other call. `saveCall` stores them in the `call` message body as `from` and `to`, so snapshots and `staleCallFrames` carry them.
+- `{ t: "call.start", agentId, clientId?, ticket? }`: with a `ticket` Crew claims the leg a remote transfer pre-opened (30.4): when the ticket gives a leg of that `agentId`, the ack carries its id as `callId` and the socket is bound to it as usual; otherwise (unknown, used, another agent) the frame is a plain `call.start`.
+- A plain `call.start` never takes a pre-opened leg: the ticket is the only way in. When the agent has a pre-opened leg from another server, that leg is abandoned first (`why: "replaced"`, the agent gets the abandoned leg's line) and the call starts as usual with its greeting. When the agent has a local pre-opened leg (a handover is under way) the frame is refused: 409 `<name> is taking a transferred call: try again in a moment.`
+- No other frame changes. A client follows a local transfer by the `call` frame of the next leg (30.7) and confirms with the existing `{ t: "call.accept", callId }`.
+
+### 30.3 The seam (`server/voice/call.ts`)
+
+```ts
+export type Arrival = { from: CallPeer; note: string | null; lastWords: string | null; language: string | null; intro?: string[] };
+// CallDeps, all optional
+  agentName?(agentId: string): string;
+  moveClient?(fromCallId: string, toCallId: string): void;
+  flushEarly?(agentId: string): void;
+  notice?(agentId: string, text: string): void;
+  turnSent?(agentId: string, callId: string): boolean;
+  withdrawTurn?(agentId: string, callId: string): boolean;
+  handoverMaxMs?: number; followTimeoutMs?: number; claimTimeoutMs?: number; openWaitMs?: number;
+// CallManager
+  open(agentId: string, arrival: Arrival): Promise<CallView>;
+  claim(callId: string): CallView | null;
+  transfer(callId: string, to: { agentId: string; note?: string | null; intro?: string[] }): Promise<CallView>;
+  transferAway(callId: string, to: CallPeer): Promise<void>;
+```
+
+Refusals are `UserError`s (`server/errors.ts`) with the status and sentence given below; the `crew` command prints the sentence.
+
+**A pre-opened leg** (`open`). Refused with 409 `<name> is already in a call.` when that agent has a ringing or active call or another pre-opened leg. Otherwise Crew creates the leg (`direction` `in`, `status` `active`, `from` = `arrival.from` with `note`, the speech language = `arrival.language`) but keeps it hidden: not saved, no `call` frame, no chat message. `activeCall(agentId)` and `get(callId)` return it, so the supervisor polls that agent at the call rate and hands its texts over; nothing of it is sent to a client until the leg is announced, and what is handed over meanwhile waits in order. Crew sends the transfer turn (30.4) at once with `sendToAgent(agentId, text, "andrei-call", callId)` and opens a pending turn as for an utterance (phase `thinking`); `open` resolves with the leg when T3 accepted the message. `sendToAgent` may answer `{ queued: true }` (the agent has no context yet or is refreshing it, so the turn waits in its outbox): then `open` asks `turnSent(agentId, callId)` every 250 ms and resolves when it says yes. The whole of `open` has `openWaitMs`, the send included; when it runs out, `withdrawTurn(agentId, callId)` takes the waiting turn back (when it answers `false` the turn has gone out after all, and the agent gets the abandoned leg's line below), the leg is removed and `open` rejects with 502 `Could not reach <name>: it did not take the call in time.`. If the send fails the leg is removed and `open` rejects with 502 `Could not reach <name>: <reason>.`. Pre-opened legs live in memory only: after a restart `closeStaleCalls` (section 12) also finds transfer turns whose call never got a call message and tells those agents `[<Owner> · call ended]`, `The call <from name> transferred to you never reached you: Crew restarted. Reply (silent).` **Announcing** a leg saves it (the chat message and the `call` frame, with `from`), broadcasts its phase, lets its held speech go and starts its idle timer. A pre-opened leg from another server that is not announced within `claimTimeoutMs` (counted from when T3 accepted the turn) is abandoned (a local one is announced by its own handover, which `handoverMaxMs` bounds): removed without ever being saved, the agent gets `[<Owner> · call ended]` with the line `The call <from name> transferred to you never reached you: his app did not follow. Reply (silent).`, its chat gets the notice `<from name> transferred a call here, but the app did not follow it.` (`notice`), event `call-transfer-abandoned` `{ callId, from, why: "unclaimed" }`.
+
+**Local transfer** (`transfer`). Refused: 409 `You are not in a live call: crew transfer moves a live call.` (no such leg, not `active`, or still hidden), 409 `This call is already being transferred.`, 400 `You already hold this call.` (the target is the leg's agent). Then:
+
+1. `next = await open(to.agentId, { from: { agentId, name, callId }, note, lastWords, language, intro })`, where `lastWords` is the text of the leg's last `andrei` transcript line and `language` the leg's speech language. A refusal or failure of `open` is the answer and the call stays as it was.
+2. The old leg is now **moving**, and `transfer` resolves with `next` (the CLI must not wait for the handover). While it moves, his words that name the old call id (`call.utterance`, `call.stream`, `call.text`) are taken by `next` (they reach the new agent, steered into its turn like words said before an answer); `call.hearing` and `call.bargein` still act on the old leg (they cut its speech) and mark `next` as hearing too, so its answer waits for his words; when he was already speaking as the transfer began, `next` starts out hearing. Words of his that were still being transcribed on the old leg when it stopped being active are not lost: they go on to `next` (after the switch, by step 5). What the microphone picked up of the old agent's own last sentence is dropped as an echo on `next` as it would be on the old leg (the echo check of section 12 also looks at the speech of the leg `from.callId` names).
+3. The handover runs by itself: `flushEarly(old agent)` (the supervisor hands over what that agent wrote before its `crew transfer`, so «Переключаю на Ethflow» is spoken), then Crew waits until the old leg's queued speech has been sent and its estimated playback has ended, at most `handoverMaxMs`; a barge-in ends the wait at once (he cut that speech himself), and no filler is played on a leg that is moving.
+4. The switch, in this order: `moveClient(oldId, nextId)` (the socket bound to the old call is bound to the next one; main.ts moves the hub's binding), the next leg is announced, the old leg ends (`status` `ended`, `to` `{ agentId, name, callId: nextId }`, saved). No `call.stopAudio` is sent and the old agent gets no `[<Owner> · call ended]` message: the output of its `crew transfer` says what to do (30.5). A draft the old leg held (unfinished words) goes to the next leg as an utterance. Event `call-transfer` (agent = the old one) `{ fromCall, toCall, to, noteChars, waitMs }`.
+5. From the switch on, every client frame that names the old call id acts on the next leg (a chain of transfers is followed to its end), and counts as a client that followed.
+6. Follow check: the switch arms `followTimeoutMs`. `clientBound` for the next leg (any client frame naming it or, by 5, the old id) disarms it. If it fires, the next leg ends as any call does (`ended`, saved) with the agent's `[<Owner> · call ended]` carrying `His app did not follow the transfer from <from name>, so the call ended.`, the notice `<from name> transferred a call here, but the app did not follow it: call <name> to go on.` and the event `call-transfer-abandoned` with `why: "not followed"`. An older app therefore sees the first leg end and nothing else.
+
+**Remote, leaving side** (`transferAway`). Same refusals as a local transfer. The leg becomes moving and the method resolves. Handover as step 3; his words that arrive meanwhile are transcribed into the old leg's transcript and not sent to its agent (event `call-speech` `moved-away`). Then the leg ends: `status` `ended`, `to` = the peer with `environment` and `ticket`, saved; no `call.stopAudio`, no `[<Owner> · call ended]` message. Event `call-transfer` with `toEnvironment`.
+
+**Remote, arriving side** (`claim`). `claim(callId)` announces a pre-opened leg whose `from.environment` is set and returns it; anything else (unknown id, already announced, a local pre-opened leg) returns `null`.
+
+### 30.4 The transfer turn
+
+What the next agent gets as the first message of its leg, one line each, lines without a value left out:
+
+```
+[<Owner> · call · <time>]
+(<from name>[ on <from server>] transferred this live call to you: he hears you now, not them.)
+(<each line of intro>)
+(their note: <note>)
+(his last words to them: «<lastWords>»)
+Speak first: one short sentence that you are with him, then answer what he asked or ask the one thing you need.
+<CALL_LINE of section 12>
+(To hand the call on or back: crew transfer <agent> | crew transfer back.)
+```
+
+It carries the call header, so the speak-first hook (12.3) holds for it and its answer is spoken as the leg's first speech. There is no greeting on such a leg, and no `(he just called you)` on his first words.
+
+### 30.5 `crew transfer` (`server/transfers.ts`, section 9)
+
+```
+crew transfer <agent>|back [--note <text>]             hand the live call to another super agent of this server, or back to who handed it to you
+crew transfer --thread <id> [--note <text>]             …to the voice chat of a T3 thread (a sub-agent id, a thread id or a T3 link); made when there is none
+crew transfer <Server>[/<agent>] [--note <text>]       …to an agent on another Crew server (its front agent when none is named)
+```
+
+Only a super agent in an active, announced leg of its own can transfer (`X-Crew-Thread` decides who calls, as for every command). `--note` is one or two sentences for the next agent, at most 600 characters (longer: 400 `The note is too long: 600 characters at most.`). The target, in this order:
+
+- `back`: the leg's `from` (remote when it has an `environment`, else that local agent when it is still active); else the caller's `createdBy` when that agent is active; else the front agent when it is not the caller; else 409 `Nobody handed this call to you: name an agent (crew transfer <agent>).`.
+- `--thread <id>`: 30.6.
+- `<Server>` or `<Server>/<agent>` when the part before `/` (or the whole word) is the name of another server of `CREW_ENVIRONMENTS`, case ignored: a remote transfer. A name with `/` whose server is unknown: 404 `Unknown server "<x>"; the servers: <names>.`.
+- Otherwise a local agent by id or name, resolved as `crew tell` does (section 20), with its errors.
+
+A local transfer calls `CallManager.transfer`. A remote one: when `environmentName` is `null`, 503 `This server does not know its own name among CREW_ENVIRONMENTS: set CREW_ENVIRONMENT.`. Crew posts to the other server:
+
+`POST <url>/api/handoff`, headers `content-type: application/json` and `x-crew-handoff: 1`, body `{ agentId?: string, from: { environment: string, agentId: string, name: string }, note: string | null, lastWords: string | null, language: string | null }`, 5 s limit. The receiving server (30.6 of its own) answers 200 `{ ok: true, ticket, agent: { id, name }, environment }` or a 4xx/5xx `{ ok: false, error }`. Anything but a 200 with a string `ticket`: 502 `<Server> did not take the call: <its sentence, or the network error>.` and the call stays. With the ticket Crew calls `transferAway(callId, { agentId: agent.id, name: agent.name, environment: { name, url }, ticket })`. The address comes only from `CREW_ENVIRONMENTS`, never from the caller.
+
+On success the command prints `transferred to <name>[ on <Server>]. He hears them now, not you: nothing more you write in this call is spoken. Write what matters from this call into memory, then end this turn with (silent).` and both chats (the local ones) get a notice, like a peer notice (no push, not unread): the old agent's `Call transferred to <name>[ on <Server>].` and, for a local transfer, the next agent's `Call transferred from <name>: <note>` (without the colon part when there is no note), each with `body.transfer` `{ from: CallPeer, to: CallPeer }`.
+
+**The receiving side** (`POST /api/handoff`). Only with the header `x-crew-handoff: 1` (a browser cannot send it across origins without a preflight, which Crew does not answer), else 403. Like `/ws` it has no login: Tailscale is the lock. Refused: 503 `<this server> does not know its own name among CREW_ENVIRONMENTS.`; 400 for a body it cannot read (`from.environment` must be the name of another server of its own `CREW_ENVIRONMENTS`: that is where `crew transfer back` will go; `note` and `lastWords` at most 600 characters, names at most 60); 404 `There is no agent <id> on <this server>.`; 409 `<this server> has no front agent: name one (crew transfer <Server>/<agent>).`; `open`'s refusals; 429 after 10 handoffs in a minute. Otherwise `open(agentId, { from: { agentId, name, environment: { name, url } }, note, lastWords, language })` with the url of its own list, and the answer's `ticket` is the leg's id. Event `call-transfer-arrived` (agent = the target) `{ callId, fromEnvironment, fromAgent, noteChars }`.
+
+### 30.6 The voice chat of a T3 thread (`crew transfer --thread`)
+
+An agent that runs tasks in T3 threads hands the call to a conversation partner that holds one thread's whole context: the linked voice chat of section 21.3, a fork of the thread.
+
+1. The id is a sub-agent or linked thread of the caller, a thread id of this server's T3, or a T3 link of this server's environment; else 404 `There is no T3 thread <id> on this server.`. A deleted thread: 409 `That thread is no longer available.`. The caller's own current thread: 400 `That is your own thread.`.
+2. The thread is the current thread of an active agent → a local transfer to that agent.
+3. An active agent whose `sourceThreadId` is the thread (the newest when several) → that voice chat.
+4. An archived agent whose `sourceThreadId` is the thread → restored (`Roster.restore`), then used.
+5. None: `Roster.createVoiceChatFor(creatorId, threadId)` makes one as `agent.create` with a `threadUrl` does (the fork, the folder, the definition with `sourceThreadId` and `forkThreadId`), with these differences: the name is the thread's title cut to 32 characters (`Voice chat` when empty), the id its slug made unique with `-2`, `-3`, …; the look is one no running agent has, stable for the id (as `crew agent create`); the area is the default discussion role; `createdBy` is the caller; no `voice chat setup` message is queued: its lines (who it is, `crew original`, the thread id for the shell) travel as `intro` of the transfer turn. Event `agent-created` with `sourceThreadId`, `forkThreadId`, `createdBy`, `forTransfer: true`; the `agent` frame is broadcast. A source with no stable turn: 409 `That thread has not finished a turn yet: answer from what you know, or let it finish.`.
+6. Catch-up for a voice chat that already existed (3 and 4): the source thread's runs completed after the later of the copy's `createdAt` and its last `voice-chat-caught-up` event, the 4 newest, oldest first, as intro lines: `since your copy was made the original thread went on; its latest turns:` and one line each `asked: «<first user message, 300 characters>» → answered: «<final text, 700 characters>»`. Event `voice-chat-caught-up` `{ sourceThreadId, runId, runs }` (the newest run). No such run: no lines, no event.
+
+Every voice chat's rules gain the way back: the setup text of section 21.3 and the intro above end with `When he moves to another task or to anything outside this thread, hand the call back: crew transfer back --note "<what he wants>".`.
+
+### 30.7 The directory (`server/directory.ts`)
+
+- `GET /api/directory` (no login, like `/api/environments`): `{ ok: true, environment: string | null, front: string | null, agents: DirectoryAgent[] }` with `DirectoryAgent = { id, name, about, status, inCall: boolean, voiceChatOf?: { threadId, title }, subagents: { id, title, task: string | null, status }[] }`: active agents in list order; `about` is the first paragraph of the area file as in section 20, at most 300 characters; `status` the `AgentView` status; `subagents` its active and queued ones, at most 20.
+- `Directory.all()` asks every other server of `CREW_ENVIRONMENTS` for its directory in parallel (4 s limit each), keeps each answer 20 s and a failed one as `{ name, url, error }`; with fewer than two environments or no `environmentName` it is empty.
+- `crew directory [<Server>]`: every server with its agents, one line each `<Server>/<id> «<name>» · <status>[ · in a call] · <about>`, the front agent marked `(front)`, an unreachable server as `<Server>: unreachable (<reason>)`; with a server named, also each agent's sub-agents (`  <id> · <status> · «<title>»`). This server comes first.
+- Bootstrap (8.1): with a directory, a new context gets `## Other Crew servers (crew transfer <Server>[/<agent>], crew directory)` after "Other super agents": one line per other server, `<Server>: front «<name>» · <id> (<about, 80 characters>), …` or `<Server>: unreachable`, from the cache (a first fetch waits at most 2 s).
+- Rules (`agents/SHARED.md`, "Calls"): when he asks in a call about something another agent holds (another super agent here, one of your tasks' threads, an agent on another server), say one short sentence that you hand him over, run `crew transfer …` with a one-sentence `--note`, then `(silent)`; do not relay. A call that reaches you by a transfer starts with `(… transferred this live call to you …)`: speak first. When he moves to something outside your area, `crew transfer back --note "…"`. `config/global-agent.example.md` is the area file of an agent that only routes.
+
+### 30.8 Clients (web, iPhone, Mac)
+
+- **Following a local transfer.** A `call` frame (or a `call` message) of an `active` leg whose `from.callId` is the id of the session's call: the session moves to that leg (its id and agent) without closing the microphone, the audio session or the player and without the end tone; audio still queued from the old leg plays out; the client sends `call.accept` for the new id. The old leg's `ended` frame then no longer belongs to the session. The call screen shows the new agent (figure, name, voice follow by themselves) and, for 4 s, the line `<old name> → <new name>`; the timer keeps running from the first leg.
+- **Following a remote transfer.** The session's own leg ends with `to.environment`: no end tone, no "Call ended". The apps keep the call screen and the audio engine, connect to `to.environment` as the environment switch does (the current server becomes that one), and send `call.start` with `to.agentId` and `to.ticket` once the snapshot is there; the screen shows `<old name> → <new name> · <Server>` and the server's name stays under the agent's name while more than one environment is known. The web page cannot keep a microphone across origins: it opens `<to.environment.url>/#/<agentId>/call/<ticket>`; a page loaded with that hash opens the chat, starts the call with the ticket and drops the suffix from the address; when the browser will not play audio without a tap it shows "Tap to continue the call".
+- **Failure.** If the next server is not reachable within 10 s or refuses, the client shows "The call did not reach <Server>" and ends the call screen; the pre-opened leg there times out by itself (30.3).
+- **Older clients** read none of this: the first leg ends for them and the next one is abandoned after `followTimeoutMs` or `claimTimeoutMs`.
+
+### 30.9 Rules added in review (2026-12-17)
+
+These amend the clauses above and win where they differ.
+
+**Tickets and limits between servers (30.5).**
+- The ticket in the answer of `/api/handoff` is the random ticket of 30.2, not the leg's id. It is written only into the ended leg's `to.ticket` (the `call` message and frame the app follows): not into events, notices or the command's answer.
+- The sender waits 25 s for the answer, since the receiving side may wait `openWaitMs` for its agent; a peer that sends headers and then stalls is the same timeout (`<Server> did not take the call: no answer within 25 s.`).
+- The receiving side watches its request: when the sender has gone before the answer is written, the pre-opened leg is dropped quietly with `CallManager.abandon(callId, "cancelled")` (the turn is withdrawn, or the agent gets the abandoned leg's line; no notice, no ticket).
+- One transfer of a call at a time: the per-call lock is taken before the target is resolved and held until `transfer` or `transferAway` has answered; a second command meanwhile gets 409 `This call is already being transferred.` and makes nothing (no voice chat, no fork).
+- Back and forth: a transfer to the agent the leg came from (`back`, or naming it) is refused while he has not said anything on this leg: 409 `<name> just handed him to you and he has not spoken yet: answer him, or ask what he needs.`
+- The rate limit of `/api/handoff` is per sending server (`from.environment`, 10 a minute); requests refused before a sender is known share a bucket of 30 a minute; only the first refusal of a window is logged. A sending server may have one unclaimed pre-opened leg at a time on a server: a second handoff drops the first quietly.
+- `/api/handoff` answers only when the request's `Host` is one of this server's own: the host of its `CREW_ENVIRONMENTS` entry, of its `CREW_ALLOWED_ORIGINS`, `localhost`, `127.0.0.1` or `[::1]` (any port); else 403.
+- Text from another server (names, note, last words, directory fields) is folded before it reaches an agent or a client: control and format characters (`\p{Cc}`, `\p{Cf}`, U+2028, U+2029) become a space, `«` and `»` become `"`.
+
+**The voice chat of a thread (30.6).**
+- Which threads: a sub-agent or linked thread of the caller (by thread id, by the id or prefix `crew sub` prints, by its T3 link), or a thread in the caller's own project; the front agent may also name a task of any agent of this server. Anything else: 403 `That thread is not one of your tasks.` A voice chat cannot make another: when the caller has a `sourceThreadId` and no chat of that thread exists, 403 `A voice chat cannot start another one: crew transfer back.`
+- A new voice chat's role lines travel as `intro` until a transfer to it has succeeded once (`introduced`, kept with the agent); a reused chat that was never introduced gets them again, before the catch-up lines.
+- A voice chat whose T3 copy no longer exists is archived and a fresh one is made.
+
+**Settings (30.1).** The only-agent default of `frontAgent` does not count voice chats (agents with a `sourceThreadId`). Two entries of `CREW_ENVIRONMENTS` whose names differ only by case stop the start: `CREW_ENVIRONMENTS names "<a>" twice`.
+
+**The directory (30.7).** From another server's answer Crew keeps only agents whose id matches the agent id pattern and sub-agents whose id matches `^[A-Za-z0-9_-]{1,60}$`, names cut to 60 characters, `about` to 300. The bootstrap line of a server names its front agent and at most 8 more agents and is at most 1 000 characters (`… and <n> more: crew directory <Server>`); `crew directory <Server>` shows at most 20 sub-agents an agent. A cached answer older than 20 s counts as missing: a new context waits up to 2 s for a fresh one and otherwise says `<Server>: unreachable`.
+
+**The clients (30.8).**
+- A remote move needs both `to.environment` and `to.ticket`, and the address must be a server the client knows from `/api/environments` (compared by origin); otherwise the leg has simply ended.
+- When the move fails ("The call did not reach <Server>", also when he ends the call while it moves), the apps go back to the server they came from and what he said meanwhile is kept as a voice message there; the web page, before it leaves, asks `<url>/healthz` (3 s, `no-cors`) and stays with that sentence when the server does not answer.
+- The apps have 10 s to reach the other server and 10 s more for the ack.
+- A page opened with `#/<agentId>/call/<ticket>` starts the call by itself only when it came from another known server (`document.referrer`); otherwise it shows «Tap to continue the call». That screen gives up after 30 s with "The call did not reach <Server>".
+- The arriving leg's first audio is speech, not a greeting: the echo guard is on.
+- The transfer line is announced to assistive technology (a live region on the web page, a VoiceOver announcement in the apps).
+
+**Rules for agents.** `agents/SHARED.md`: hand a call to a task's thread only when he wants to talk to that task, not for a status question you can answer; if `crew transfer` is refused, tell him in one sentence and go on yourself; never hand a call straight back to the agent that just handed it to you.
+
+### 30.10 Rules added in the second review (2026-12-17)
+
+These win over any earlier clause of section 30 they contradict.
+
+**Server, the call.**
+
+- A hearing mark carried to the next leg is released, not only cleared, whenever the utterance that set it ends with no words (too short, a failed transcription, an echo): the next leg's held speech starts at once. A transcript that arrives late never clears a mark set by newer speech.
+- What he says while `open` is still in flight is passed to the next leg together with his last words.
+- `crew transfer` from an agent whose own leg is still hidden (the previous agent's farewell has not finished, or the app has not claimed the leg): 409 `The call is still being connected to you: run crew transfer again in a few seconds.`
+- A throw anywhere in the switch (the store, a broadcast) ends the handover cleanly: the next leg is dropped, the old leg stays with the old agent and can be transferred again; event `call-transfer-failed` with `why`.
+- The claim wait of a leg opened for another server is `claimTimeoutMs + handoverMaxMs` (30 s + 12 s by default), counted from `open`, because the sending agent's farewell runs first.
+- After a restart a transfer turn that is still queued is withdrawn, and its agent gets no "never reached you" line for a turn it never got.
+
+**Server, transfers and the endpoints.**
+
+- "Not straight back" also covers the server: while he has not spoken on a leg that came from another server, `crew transfer <that server>`, with or without an agent, is refused with the same 409. The comparison is on the resolved agent id and server name, never on the typed text.
+- `/api/handoff`: the sender's slot for its one unclaimed leg is taken before `open`, and the previous leg is dropped when a new one is set. The sender's rate bucket is charged only for a request that reaches `open`; requests refused earlier count against the 30 a minute bucket. A request without `Host` is 403. The body is at most 64 KiB (413) and must arrive within 10 s (408).
+- `/api/directory` applies the same `Host` rule as `/api/handoff`.
+- When the leg being transferred away ends while the request to the other server is in flight, the request is aborted, so that server's rule for a sender that has gone applies.
+
+**Agents.** `agents/SHARED.md`: answer yourself what you can answer; hand the call over when he asks for another agent, server or task, or when the question belongs to another agent's area.
+
+**Web.**
+
+- At every width the transfer line and the server name are shown in full where they fit. Where they do not, the agent names shorten and `· <Server>` never does.
+- A page that shows «Tap to continue the call» does not announce itself as the owner of a call until he taps.
+- A ticketed `call.start` that the server answers with a call that has no `from` (the ticket ran out): toast `The transfer took too long: this is a new call with <name>.`
+- Words he says while the page is leaving for another server are sent as a voice message to the agent he left, before the page goes.
+- A leg that ends with `to.environment` while the environment list is empty makes the page fetch the list once more before it decides.
+- «Tap to continue the call» names the server: `<Agent> on <Server> is on the line`.
+- Assistive tech hears `Call transferred from <A> to <B>`, plus ` on <Server>` for another server, once, on the page where the call arrives.
+- When he pressed End himself during a move there is no "did not reach" toast.
+
+**iPhone and Mac.**
+
+- End, or the ack timeout, after `call.start` was sent on the far server: the app waits up to 3 s for the ack, sends `call.end` for that call, then returns.
+- The transfer banner and the VoiceOver announcement are timed from the arrival of the new leg.
+- The far server's address is saved as the app's server only once the call has arrived.
+- `· <Server>` never shortens before the agent names.
+
+### 30.11 The room: the call screen as a meeting (added 2026-12-17)
+
+During a call the owner sees the agents as the people of a meeting. A transfer is one of them leaving and another joining, shown as exactly that, and he can bring one in himself by pressing its tile. Nothing here changes how a transfer works underneath (30.1 to 30.10); it adds who is shown, one frame from the client, and the stage.
+
+**Seats.** `CallView` gains `room: RoomSeat[]`, sent with every `call` frame, newest first, at most 12:
+
+```ts
+type RoomSeat = {
+  agentId: string;
+  name: string;
+  look: string | null;
+  environment: { name: string; url: string } | null; // null: the server this leg is on
+  task: { threadId: string; title: string } | null;  // the seat is the voice chat of a task's thread
+  state: "here" | "left";                            // "here": the agent of this leg, exactly one
+  leftAt: number | null;
+};
+```
+
+A leg that starts by a transfer copies the previous leg's seats, marks its agent `left` with the time, and puts its own agent first as `here`; an agent that comes back takes its old seat again instead of a second one. A plain call starts with one seat. For a transfer to another server the seats travel in the `/api/handoff` body as `room` (same shape, names folded and cut to 60 characters like every peer text, at most 12, `environment` filled in for the seats that were local to the sender); the receiver ignores seats it cannot read and never trusts `state` from a peer: it sets `here` itself.
+
+**He switches himself.** Client frame `{ t: "call.switch", callId, to: { agentId: string } | { environment: string; agentId?: string } | { threadId: string }, clientId }`. The server does what `crew transfer` from the agent on the line would do, with these differences: the agent on the line is cut off at once, like by a barge-in, and says no farewell; the note is `He switched to you himself.`; the agent he left gets the event `[Crew · he switched to <name>]` (`[Crew · he switched to <name> on <Server>]`) in its thread and answers `(silent)`; the rule against handing a call straight back does not apply, because it is his own choice; `{ threadId }` may name the thread of any agent's task on this server. Everything else holds: one transfer at a time per call (409 `This call is already being transferred.`), the same refusals with the same sentences, the same legs, tickets and waits. The ack carries nothing new: the client follows the legs as for any transfer. A `call.switch` for a leg the socket does not hold is ignored and logged as `ws-rejected`.
+
+**The stage (web, iPhone, Mac).**
+
+- The top line of the stage: the name of the server this leg is on, the call's time, and `<n> in the room` (the number of seats).
+- The agent on the line has the large tile: its bird, its name, and one line under the name made of the parts that apply, joined by ` · `: `task` when the seat is a task's voice chat, the server's name when the app knows more than one server, the model's name when the client knows it. A task's title sits under that line as a chip, cut with an ellipsis. A ring around the bird moves with its voice.
+- Below it the other tiles, each a button, in three groups with a small heading each, in this order; a group with nothing in it is not shown:
+  1. `Were here`: the seats with `state: "left"`, newest first, bird dimmed, caption `left <m:ss> ago` (`<Server> · left <m:ss> ago` for a seat on another server; minutes only from ten minutes on). Pressing sends `{ agentId }`, or `{ environment, agentId }` for a seat on another server.
+  2. `On <Server>`: this server's other active agents that have no seat, captioned with their state as the sidebar words it, then the tasks he can switch to: the sub-agent and linked threads whose view has `callable: true` (the server sets it when it would take the thread for `{ threadId }` now, whatever the task is doing), latest activity first, at most 6, captioned with the task's state as the Sub-agents panel words it. Pressing sends `{ agentId }` or `{ threadId }`.
+  3. `Other servers`: one tile per other server of the directory, a server glyph instead of a bird, captioned with its front agent's name when the directory knows it. Pressing sends `{ environment }`.
+  The label for assistive tech is `Bring <name> in` (`Go to <Server>` for a server tile). From 720 px of stage width the groups are three columns; from 480 px to 719 px each group is its own row under its heading, and a row scrolls sideways when it does not fit; narrower they are one row that scrolls sideways with the headings inline, where a seat on another server is captioned `<Server> · <m:ss>`, and at 390 × 844 the large tile, three small tiles, the last line of the transcript and the controls are all on screen without scrolling.
+- From the press until the next leg or a refusal, the pressed tile shows that it is being brought in and the other tiles do not take a press: one transfer at a time. How long that lasts at most is in 30.12.
+- A transfer, whoever started it, plays the same way. At once, before the next agent has answered, the tile that is leaving shrinks into `Were here` and the arriving tile takes the large place with a pulsing ring and the caption «joining…», so that he sees the switch has begun within 200 ms of the frame. When the next leg speaks, the ring follows its voice. One line under the large tile says `<A> left · <B> joined` for 6 s; when the two are on different servers each name carries its own, `<A> · <Server> left · <B> · <Server> joined`, the same on the page he leaves and the page he arrives on. The ended leg's `to` carries the next agent's `look`, so the page he leaves can already draw its bird. Motion on `transform` and `opacity` only, 400 ms; with reduced motion the tiles cross-fade. Assistive tech hears `<B> joined, <A> left` once (`<B> on <Server> joined, <A> on <Server> left` across servers).
+- A failed switch puts the tiles back and shows the refusal as a toast; during an open call a toast sits in the stage's top line, never over the controls.
+- Presentation: when the agent on the line has an open sheet (section 32), the sheet takes the main area, the top line says `<Agent> is presenting`, and the large tile becomes the first of the small tiles, ring included. Closing the sheet brings the large tile back.
+
+**Tests.** Server: seats across a local chain, a return, a remote hop and its folding; `call.switch` for each `to`, its refusals, the cut-off, the event to the agent he left. Clients: the pure layout decision (which tile is large, the strip's order), the transfer sequence from the measured frame order, the failed switch, the presentation layout; e2e at 390 px and 1280 px.
+
+### 30.12 Rules added in the third review (2026-12-18)
+
+These win over any earlier clause of section 30 they contradict.
+
+**Server, the switch.**
+
+- `call.switch` makes every check it can before it touches the call: the frame, the target (resolved as `crew transfer` resolves it), whether the target is busy, the voice-chat rules, and the call's transfer lock. A switch refused there leaves the call as it was: what the agent was saying goes on and what was queued is spoken. Only a switch that passed these checks cuts the agent off. A refusal that comes later (the next agent did not take the call, the other server refused) does not replay what was cut; what arrived after the press is spoken, as before.
+- From the cut until the next leg exists or the switch is refused, what he says goes into the transcript and is not delivered to the agent he is leaving, a draft whose timer fires included. On success it goes to the next leg with his last words (30.10); on a refusal it is delivered once, as one utterance, to the agent he stays with.
+- A move to another server, by `call.switch` or by `crew transfer`: what he says while the request is in flight cannot reach the next agent. The agent he left gets it after the line that tells it he left, as `(said while the call moved to <Server>) <words>`; it is never spoken.
+- The ack comes when the switch is settled: at once for a refusal, otherwise when the next leg exists (the target took the call, or the other server answered). The server's longest wait is 25 s.
+- A `call.switch` without `clientId` is ignored and logged as `ws-rejected` (at most once a minute per socket).
+- A T3 read that fails in the call poll writes `call-poll-failed` `{ error }` at most once a minute.
+- `CallView` gains `firstAt: string`, when the first leg of the call's chain started: a plain call's own `startedAt`; a leg made by a transfer copies the previous leg's; across servers it travels in the `/api/handoff` body as `firstAt` and is taken when it is an ISO time from 24 hours before now to now, else the leg's own start.
+- Sub-agent and linked thread views carry `callable: boolean` (30.11): true when the server would take the thread for `{ threadId }` now; a finished task is not callable. The ended leg's `to` carries the next agent's `look` when it is known. A seat's `look` and `to.look` are a string, the look's key; the iOS decoder also takes a `Look` object there.
+- `GET /api/environments`: each entry gains `front: { agentId: string; name: string } | null`, the server's front agent from the directory cache without waiting (this server's own entry from its own setting; `null` when not known).
+
+**Clients (web, iPhone, Mac).**
+
+- Pending after a press: until the next leg or a refusal, and at most 30 s without an ack (a lost socket), then the tiles come back with the sentence for a lost move, `The call did not reach <name>`. After a good ack, at most 5 s more without the next leg, then the same. A leg that arrives after the client gave up is still followed, and the toast goes.
+- A seat on this server is drawn with its agent's current name and look from the snapshot when the agent is there; the seat's own `name` and `look` are for seats on other servers and agents that are gone.
+- A `Were here` seat on this server whose agent the snapshot shows in another call is captioned `in another call` and does not take a press.
+- The call's time counts from `firstAt`, across transfers and servers.
+- A call rebuilt from a `call` message (snapshot, reconnect) keeps its `room`.
+- When focus was on a tile and the move took that tile away, focus goes to the tile of the agent who left.
+- With the stage collapsed into the call bar, the bar shows the transfer line for 6 s and the announcement is made from outside the collapsed stage.
+- «joining…» lasts until the next agent's first audio and at most 10 s; muted and no-microphone are shown over it.
+- A server tile is captioned with its environment's `front.name`, or nothing.
+- Assistive tech hears the sentence of 30.11 (`<B> joined, <A> left`), not 30.10's.
+- Web: the compact large tile applies up to 860 px of window height; a group row that scrolls shows that it does (a fade at the cut edge and a visible scrollbar); at 1280 × 800 with the panels closed, and at 1440 × 900 with both open, every group heading and at least two tiles of each group are on screen.
+
+**Tests.** The web e2e mock server sends what the real one sends, in its order: `call.stopAudio` at the cut, the legs, then the ack; the same refusal sentences. A check of the joined line checks that it is visible, not only that its text is in the page.
+
+## 31. Continuous meetings and private conversations (2026-12-30)
+
+These rules take precedence over the earlier transfer rules. Updated clients request a meeting with `meeting: true` on `call.start` or `call.accept`. Old clients retain the leg and ticket protocol. Outgoing legacy transfers now leave `lastWords` empty. The receiver also ignores that field in the agent prompt. Explicit legacy notes remain supported.
+
+The home server owns the microphone stream, recognition, timer and one call ID. The original `agentId` identifies the home chat. `CallView.floor` identifies the speaker. Each snapshot carries `roomId`, increasing `revision`, committed `floorVersion`, `activeSpeaker`, optional `pendingVersion` and `pendingSpeaker`, `participants` and `scopes`. A bird is identified by server and agent ID. A pending version is unique even after a failed attempt. Each caption and audio packet carries the speaker and version. The home server assigns one audio sequence for the call.
+
+The home server recognizes explicit English and Russian requests such as “Now let me hear Helios”, “Switch to project Orbit”, “Switch to bird Beta on Helios”, “Helios, check the build” and “Теперь я хочу послушать Хелиос”. A request, a tile's `call.switch` and an orchestrator's `crew transfer` use the same floor change. Crew reserves the destination before publishing it. The selected bird receives a brief instruction to speak from its own context and only the newly addressed question. A meeting switch ignores the outgoing agent's note. A user can say “Share with Helios, the release is Friday” to give Helios just that sentence. A bare “fix it” is a question for the active bird, which must ask for clarification if its own conversation lacks the details. Returning to a bird resumes that bird's own thread. The live owner view can show multiple speakers. Only home lines are stored in the home chat, and meeting transcripts are excluded from agent bootstrap and recall.
+
+**Orchestrators.** Configure each server with `CREW_FRONT_AGENT`. For projects, `CREW_PROJECT_ORCHESTRATORS=Orbit=beta,Mobile=alpha` maps each project folder's basename to a bird in that folder, case-insensitive for the project name. A single eligible bird is the implicit orchestrator if none is configured. Task voice chats are excluded from implicit selection. An invalid designation, several candidates without a designation, duplicate declarations or two root folders with the same basename leave that scope unavailable. A duplicate project name across servers needs a server qualifier. The directory, `crew directory` and the room's `scopes` expose the designation or an error. Bare server names always select that server's orchestrator. A named project selects its project orchestrator. Explicit bird and server pairs address the bird directly. The previous speaker matters only for a request to go back.
+
+**Transport and recovery.** The home server opens one scoped WebSocket per contacted peer bird over the configured HTTPS address. Both ends must have the shared `CREW_PEER_KEY_FILE` from section 33.3. The upgrade uses a signed `x-crew-floor` header and bypasses normal chat snapshots. Only loopback fake T3 and fake voice tests can use an unsigned bridge. Each guest uses its own T3 thread and voice provider. The home server sends text for an addressed turn, speech activity and scoped presentation controls. A guest returns audio, captions, phase, presentation and raised-hand events. Inactive birds receive no microphone stream, transcripts, other task details or other birds' shares.
+
+The capture version follows an utterance from speech start through offline buffering. The stream ID also identifies the utterance. When a switch is visibly pending, new speech stamped with that pending version waits for confirmation. A refusal keeps the old floor. Stale input or uncertain delivery asks the owner to check or repeat and is never replayed to another bird. A failed active peer connection restores the home bird. The room uses `call.quiet` to release abandoned hearing marks on a detector correction or mute. Late recognition cannot release a newer mark. The app cancels queued playback when the floor changes. The meeting and its deduplication state live for the current call.
+
+**Assignments and hands.** The home orchestrator can run `crew meeting invite Helios/beta` or `crew meeting assign Helios/beta review-1 "Review the build"`. A visiting server orchestrator can invite its own local contacts, and a project orchestrator can invite birds in its own project. Only the explicitly assigned words reach the chosen worker. Repeating an assignment with the same ID and content in the meeting is idempotent. Completion raises `handRaised` with a monotonically increasing `handOrder` on the home server. A report stays in its bird's own context. “Go ahead” or “говори” selects the earliest waiting bird. A named invitation can select any waiting bird. Other hands keep their order and failed reservations keep their place. There is no automatic interruption.
+
+**Timing.** Correlate `floor-command` and `floor-switch` with the utterance ID, and the client's `floor-change` and `floor-audible` with the floor version. The browser estimates speech end from the last non-silent recorded sample. It uses the decoded audio's first non-silent sample and the Web Audio output timestamp to estimate playback. Compare with `call-turn` and `call-say` on the selected server for model and synthesis costs. The two-loopback-server Playwright benchmark in `test/e2e/floor-latency.spec.ts` also samples rendered PCM. It uses a recorded speech fixture and deterministic substitutes for recognition, model and synthesis. It measures the browser and routing path, without real provider or physical speaker latency.
+
+Five local Chromium runs per path on 2026-12-30 gave the following medians in milliseconds. Each stage was measured separately. The legacy fixture requested the transfer as soon as the source received the instruction, without waiting for a model-generated farewell.
+
+| From | To | Legacy transfer | Continuous room |
+|---|---|---:|---:|
+| End of speech | Client sends recording | 623 | 611 |
+| Client sends recording | Client receives new speaker | 602 | 70 |
+| End of speech | Client receives new speaker | 1,236 | 682 |
+| End of speech | First reply packet | 1,268 | 726 |
+| End of speech | First non-silent rendered samples | 1,382 | 800 |
+
+Rendered speech ranged from 1,280 to 1,791 ms for legacy transfers and 776 to 877 ms for the continuous room. These figures describe a small local sample. With real providers, collect separate warm and cold distributions and compare the client's playback time to the recognition, model and synthesis events above.
+
+### Meeting screen on web, iPhone and Mac (2026-12-30)
+
+When a call carries `floor`, the clients show a single meeting. Calls without it retain the transfer screen of 30.11. The meeting uses the original call ID, connection, microphone and clock throughout. The starting bird is marked Host. The highlighted bird, its voice activity and the minimized call bar follow `floor.activeSpeaker`. Each caption keeps the speaker recorded on its own line.
+
+The participant list comes from `floor.participants`. Each bird has a distinct server and agent ID pair. A bird off the floor stays selectable and hears nothing. People also lists other available destinations. Asking for a speaker or selecting a tile leaves the current speaker in place until the server confirms the change. A tile sends only a `call.switch` target with the call and client IDs. A higher `floorVersion` settles the press even when its acknowledgement arrives later.
+
+The Orchestrators section in People uses `floor.scopes` from the directory. Each server and project row names its designated bird and selects that exact server and agent pair, including after a conversation with a different bird on the server. Missing, ambiguous and unavailable contacts show their reason and cannot be selected. The Host label identifies the original call owner independently of these assignments.
+
+Raised hands appear silently, earliest `handOrder` first. The server handles “go ahead” and explicit invitations. No task details appear on a raised hand. Selecting another bird closes the web call editor so unfinished text cannot follow the switch. A minimized chat stays addressed to its own bird.
+
+During a presentation the speaker moves into the participant strip. The main view names the presenter independently of the active speaker. On a speaker change the owner keeps the last image, with the previous bird dimmed. A new share takes the main view and the previous one is available as a thumbnail. Viewing a thumbnail, hiding a share and expanding or restoring it are local display choices. None changes who receives speech. Captions, mute and End remain available in expanded mode.
+
+The web mounts `MeetingStage` in `CallStage`. The iPhone and Mac mount `MeetingScreen` in `CallOverlay`. `test/e2e/meeting-live.spec.ts` runs two loopback Crew servers with a recorded microphone input and controlled recognition. `test/e2e/meeting.spec.ts` covers the room and presentation layouts. `MeetingLayoutTests` checks Apple layout, selection, queue order and speaker labels.
+
+## 32. Live presentations in a meeting
+
+The speaking bird draws or controls a running test application. The room keeps its call, captions, microphone, timer and people. The presentation header identifies the presenter independently of the active speaker. Hide, show, expand and return are local controls. Switching speakers releases the old browser and freezes the previous picture on the owner's device. The next live share takes the main area. Its thumbnail reopens the previous share and allows a return to the live one. The two views stay in memory for the call. Neither enters another bird's prompt, a handoff, chat history or the drawing library.
+
+### 32.1 Drawing and timing
+
+`crew draw --new "Search" --as input use node '{"x":120,"y":320,"label":"Input"}'` opens a board. Copy the returned `--on <share>` into later commands. Reusing the layer name replaces it in place. `--focus <id|off>`, `--erase <ids>`, `--clear`, `--title` and `--close` edit it. A quoted SVG fragment or stdin via `-` can replace `use`. Server and renderer independently restrict SVG tags, references and geometry. Limits are 16 KiB, 400 elements and 32 levels per layer, 120 layers, 512 KiB and 4,000 elements per board.
+
+The web page loads `/sheet.html` in a sandboxed iframe with a per-response nonce. The iPhone and Mac load the same renderer from the app bundle into a nonpersistent WKWebView with read access limited to that file. Its content security policy allows only the script with the matching hash. Both renderers use a 1200 × 750 view box. Rebuild `PresentationSheet.html` with `node --no-warnings scripts/ios-drawing.ts` after changing the template or label placement code. The renderer draws the outline and its label together. It coalesces consecutive superseded focus changes and heavy replacements. Explicit `--say` on a drawing starts a short call reply. The layer carries its first audio item when available. Web matches call, floor version and item to decoded playback, with a fallback after 500 ms if scheduling fails. Apple shows the step on receipt. Plain edits never wait for speech.
+
+### 32.2 Shared objects
+
+The server also provides three layouts for `crew draw use`. Use `grid` for blocks and arrows in nine fixed positions, `strip` for up to nine values with optional indices and gaps, and `table` for two to four columns and up to five data rows. The server sends ordinary SVG layers, so existing clients can display them. Labels stay in the drawing. The renderer fits text to its available width and tries to separate arrow captions for up to 16 links and 80 boxes and labels. For denser scenes, split the drawing into steps. The web client reserves caption space so narration does not resize the drawing.
+
+`crew draw list [query]` searches built-ins and saved definitions. `crew draw save '{"parts":[{"shape":"node"},{"shape":"arrow","x":200,"y":50}]}'` returns a stable key usable immediately. A template has 1–12 generic parts drawn from `node`, `decision`, `arrow`, `flow`, `stack` and `bar`, integer geometry and a theme tone. Only those fields persist. Supply labels, position, scale and tone on placement. The local cache at `CREW_HOME/visual-library.json` holds up to 128 objects and 128 KiB.
+
+`crew draw pull <Server>` explicitly fetches generic geometry from a configured peer over `GET /api/visuals`. Both ends require the peer key. The response signature binds the body to that request. The receiver verifies the signature, validates the entire batch and merges it atomically, deduplicating by content. Search terms, screenshots, SVG, task data and labels never travel through this endpoint.
+
+### 32.3 Live browser
+
+`CREW_DEMO_APPS` maps each bird to named test ports on 127.0.0.1. The default allows none. Use a dedicated test instance with a fresh seeded database and disabled external side effects. The browser guard cannot isolate an application's own backend connections. Keep Playwright and its Chromium installed. `crew demo list` shows names available to this bird. `crew demo start <name>` launches a fresh silent browser. Follow with `crew demo --on <share>` and `inspect`, `click <label>`, `fill <label> <test value>`, `scroll up|down`, `reload`, `pause`, `resume` or `stop`. The driver restricts requests to that origin, blocks foreign redirects and WebSockets, and offers no shell, JavaScript evaluation or arbitrary URL command.
+
+The owner sees Chromium's live JPEG screencast, 960 × 600, and the actual target coordinates and click feedback. Only one browser action runs at a time. Pause blocks further input and freezes the picture. The bird cannot override the owner's pause. Disconnect pauses an existing demo. The app can finish a submitted operation while paused. Stop, change of floor, room end and 15 minutes without a command release the session.
+
+### 32.4 Delivery and tests
+
+Only the current agent thread may issue presentation commands. The server verifies the speaking bird and meeting. Frames `call.presentation` carry `callId, agentId, floorVersion, id, rev, kind, event, title` and a drawing snapshot, a single operation, or complete demo state. Events are `start`, `update`, `snapshot` and `end`. The guest bridge rewrites the call ID at home and rejects stale versions. Delivery targets the bound socket only. Congested connections retain the newest unsent demo update. `call.present` accepts `sync`, `pause`, `resume` or `stop` for the current floor. Controls also require the share ID. A missing drawing revision or reconnect requests a snapshot. An empty end with revision zero clears a same-floor stale view.
+
+Run `node --no-warnings --test test/presentation*.test.ts test/sheet*.test.ts` and `npm run test:e2e -- presentation.spec.ts meeting.spec.ts`. The live test uses an ephemeral application, a test voice and fake T3 with the real call manager. It times visible SVG labels against browser audio scheduling and the first matching decoded result pixels against a trusted mouse event. It also checks a fresh write, read-back after reload, off-origin denial, switching, controls and reconnect.
+
+## 33. The front agent makes, archives and removes projects, here and on other servers (added 2026-12-17)
+
+The owner asks one agent, the front agent of the server he calls first, for a new project on any of his servers, or to put one away. Code: `server/projects.ts` (the commands and the endpoint), `Roster` (what the apps' «New agent», archive and restore already do), `server/peerKey.ts` (signing).
+
+### 33.1 Who may
+
+- Only a server's front agent (`frontAgent`, section 30) runs `crew project …`. Anyone else: 403 `Only the front agent manages projects: ask <front agent's name>.` A voice chat never may.
+- A request from another server is taken only when it is signed with the peer key (33.3) and its sender's environment name is in `CREW_ADMIN_FROM` (comma-separated names from `CREW_ENVIRONMENTS`, default empty: nobody). Otherwise 403 `forbidden`, nothing more.
+- These rules keep honest agents and honest servers apart; what they do not defend against, and the rules the security review added, are in 33.6.
+
+### 33.2 Commands
+
+| Command | What it does |
+|---|---|
+| `crew project create <id> [--title <name>] [--about <one line>] [--on <Server>]` | What «New agent» in the apps does (`Roster.create`): the folder `CREW_PROJECTS_DIR/<id>`, a git repository with a README and one commit, the T3 project, the agent with a look nobody has, its greeting to the owner. The folder is always inside that server's `CREW_PROJECTS_DIR`; a path is never taken from the caller. `agent.json` gets `madeFolder: true` and `createdBy`. Prints `created <id> «<name>» on <Server> in <folder>`. |
+| `crew project list [--on <Server>] [--all]` | One line per agent: `<id> «<name>» · <active or archived or removed> · <folder>`; `--all` asks every server and names the ones that did not answer. |
+| `crew project archive <id> [--on <Server>]` | `Roster.archive`: out of the apps, nothing deleted. Refused during a call with that agent, with the roster's own sentence. |
+| `crew project restore <id> [--on <Server>]` | Brings an archived agent back; for a removed one also moves its folder back from the trash. Refused when the folder's place is taken: `<folder> exists again: move it away first.` |
+| `crew project remove <id> [--on <Server>]` | Nothing is ever deleted. Only for an archived agent (`Archive <name> first.`) whose `agent.json` has `madeFolder: true` and whose folder is inside `CREW_PROJECTS_DIR` by real path (`<name>'s folder was not made by Crew: it stays where it is.`). The folder is renamed to `CREW_PROJECTS_DIR/.trash/<id>-<yyyymmdd-hhmmss>`, the T3 project stays on T3's list (T3 has no command that removes one), the agent's state becomes `removed`, and the front agent's chat gets the notice `Removed <name>: its folder is in <trash path>. crew project restore <id> brings it back.` Crew never empties the trash; the README says how the owner does. |
+
+A server's own front agent is never archived or removed with these commands, from here or from another server: `<name> is the front agent of <Server>: it stays.` The apps' own archive is unchanged.
+
+The trash stamp is in UTC; a second removal of the same id in the same second gets `-2`, `-3` and so on. `madeFolder: true` is written by every `Roster.create`, the apps' «New agent» included. The peer key proves that a request came from one of the owner's servers, not which one: the sender's name is its own claim, so `CREW_ADMIN_FROM` is a rule among servers that hold the key. A key file that is missing, empty, too short, unreadable or not a regular file never stops or hangs the start: event `peer-key-off` `{ reason, file }` once.
+
+Ids follow the roster's rule. Every refusal is one sentence, exit code 1, event `project-refused`. Every success is an event `project-created`, `project-archived`, `project-restored` or `project-removed` with `by` (agent id, and `environment` when it came from another server).
+
+### 33.3 The peer key, and requests between servers
+
+- `CREW_PEER_KEY_FILE` (default `~/.config/crew/keys/peer.key`): a file with at least 32 random bytes in base64, the same on every server of one owner, mode 600. It is never logged, printed or sent.
+- A server that has the key signs every request it sends to another Crew server (`/api/handoff`, `/api/directory`, `/api/admin`): header `x-crew-peer: <unix ms>.<hex of HMAC-SHA256(key, "<unix ms>\n<METHOD>\n<path with query>\n<body>")>`.
+- A server that has the key refuses, with 403 `forbidden`, any request to those three paths whose header is missing, malformed, wrong (compared in constant time), more than 60 s from its own clock, or already seen in the last 2 minutes. A server without the key takes `/api/handoff` and `/api/directory` as before and answers every `/api/admin` with 403.
+- `--on <Server>` without a key here: `This server has no peer key: project commands for other servers are off.`
+- `POST /api/admin`, header `x-crew-admin: 1`, the `Host` rule and the limits of `/api/handoff` (30.9, 30.10) with a body of at most 16 KiB and 10 requests a minute per sender: `{ from: { environment, agentId, name }, command: "create" | "list" | "archive" | "restore" | "remove", id?, title?, about? }`. Answer `{ ok: true, text }` or `{ ok: false, error }`, where `text` is the line the CLI prints. The sender waits 25 s. Every field from the other server is folded and cut like the peer text of section 30; `about` at most 300 characters, `title` by the roster's rule for a name. Event `project-remote` on the receiver with the sender, the command, the id and the outcome.
+
+### 33.4 What the agents are told
+
+`agents/SHARED.md` gets one short block that only applies to a front agent, and `config/global-agent.example.md` the same rules in its own words: make a project only when he asks for one, and say its id and server back to him in one sentence first when either was unclear; archive or remove only on his own words that name the project, never as a tidy-up; after `remove` tell him where it went and that `restore` brings it back; never say something was made, archived or removed unless the command said so.
+
+### 33.5 Settings and tests
+
+`CREW_ADMIN_FROM` and `CREW_PEER_KEY_FILE` go into the table of section 3, `README.md` and `config/crew.env.example`. Tests: each command by the front agent and by another agent; ids; the preconditions of `remove`, the move to the trash and back, a taken place; the signature (good, missing, wrong, stale, replayed), a sender not in `CREW_ADMIN_FROM`, no key on either side, the `Host` rule, the rate limit, the body limit; handoff and directory between a server with the key and one without, both ways; two real servers end to end for `create --on` and `remove --on`.
+
+### 33.6 Rules added in the security review (2026-12-18)
+
+What this feature does not defend against, said plainly in `README.md` next to `CREW_ADMIN_FROM`: Crew has no login, so whoever reaches a server's port can write to its agents as the owner, and every agent of a server runs as the same user, can read the key file and can name another agent's thread. The front-agent rule and `CREW_ADMIN_FROM` keep honest agents and honest servers apart; the peer key keeps strangers out of the hop between servers. Neither is a wall against an agent that has been turned or a device inside the owner's network.
+
+Front agent:
+
+- When `CREW_FRONT_AGENT` is set, the front agent is that agent while it is active, and nobody otherwise: there is no fallback to another agent. Unset, it is the only active agent that is not a voice chat, as before, for transfers only.
+- Project commands need a configured front agent. With `CREW_FRONT_AGENT` unset every `crew project …`, local or from another server, is refused: `Projects are managed by the front agent, and this server has none configured: set CREW_FRONT_AGENT.`
+
+`/ws`: the upgrade is refused with 403 unless its `Host` is a loopback name, an IP address, this server's own address, this machine's host name (`os.hostname()`, lower case, with and without its domain part) or the host of one of `CREW_ALLOWED_ORIGINS`; a name with a trailing dot counts as the name without it, and the same names are what `/api/handoff`, `/api/directory` and `/api/admin` accept. A start line says `ws hosts: <the accepted names>, loopback, any IP address`; event `ws-host-rejected` `{ host }`, at most one a minute. A request target that does not parse is answered 400 on every path and never throws.
+
+The signature:
+
+- Header `x-crew-peer: <unix ms>.<nonce>.<hex>`, `nonce` 16 lowercase hex characters from 8 random bytes, `hex` the HMAC-SHA256 of `"<unix ms>\n<nonce>\n<METHOD>\n<path with query>\n<receiver>\n<body>"`, where `receiver` is the receiving server's name as the sender's `CREW_ENVIRONMENTS` has it, in lower case. The stamp is the plain clock; the nonce is what makes two requests differ.
+- The receiver checks with its own name in lower case; a keyed server that does not know its own name refuses every signed path. A request signed for another server, or stamped before this process started, is refused; the start is taken as now minus the process's uptime at the time of the check, so a step of the wall clock after the start does not lock the peers out. The replay memory is keyed by stamp and nonce.
+- At most 600 verified requests a minute for all senders together; the next one gets 429 `Too many requests between servers in a minute.`, so the replay memory cannot fill.
+- On a keyed server every refusal that comes before a verified signature is 403 `forbidden` and the connection is closed, on all three paths: wrong method, wrong content type, the Host rule, a body that is too large or too slow, the strangers' bucket. Sentences and other status codes are for requests whose signature verified. A refused request is never drained: `connection: close` on `/api/handoff` and `/api/directory` too, keyed or not.
+- The key lives in a private field; `JSON.stringify` and `util.inspect` of the object that holds it show nothing of it. A key file readable by group or others is still used, with event `peer-key-mode` `{ file, mode }` once. The start lines say one of `peer key: on`, `peer key: on, but <file> is readable by others: chmod 600`, `peer key: off (<reason>)`.
+- A sender that gets 403 from another server says: `<Server> refused the request: check that both servers hold the same peer key, that their clocks agree within a minute, that they name each other alike in CREW_ENVIRONMENTS, and that <this server> is in its CREW_ADMIN_FROM.`
+
+The trash: before a folder is moved to or from `.trash`, the device and inode of `.trash` are recorded; after the move `.trash` must be the same directory and the moved folder's real path inside the place it was meant for. Otherwise the folder is moved back, the command is refused with `The folder could not be moved safely: nothing was changed.`, and the event carries the paths. `Roster.create` undoes a failed create only by removing the folder it made itself, the same device and inode; anything else at that path stays, with an event. The move never leaves the process in another working directory: when the working directory cannot be read before the move, the move is not made (the same sentence); when changing back fails, the process changes to the data folder, keeps the first error for the event, and logs `cwd-restore-failed`.
+
+Text between servers and from agents:
+
+- The answer of another server is printed as one line, folded and cut to 300 characters, for every command but `list`; for `list` only lines of the list's own shape are printed, at most 200. An empty answer: `<Server> gave no answer text.`
+- Every name in a project sentence is folded, the quotes « » included.
+- An `id` that is not a string is the id sentence, 400, with its event. A file-system error is one sentence, `The project command failed on <Server>: run crew project list to see what is there.`, with the error only in the event. A refusal that travels to another server never names a CLI flag.
+
+Seats from another server (30.11): a seat without `environment` belongs to the sending server and gets its name and this server's address for it; a seat whose server is not in `CREW_ENVIRONMENTS` is dropped; `leftAt` is an integer from 0 to a minute past now, else null.
+
+`call.switch` (30.11): `{ threadId }` is taken only for a thread that is an active agent's task on this server, a sub-agent or linked thread as the directory lists them; anything else is the unknown-thread sentence. `ws-rejected` for `call.switch` is written at most once a minute per socket.

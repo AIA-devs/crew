@@ -1,7 +1,10 @@
 import { clampSpeechRate } from "./audio/stretch.ts";
+import { Presentations } from "./presentation.ts";
+import { PresentationClock } from "./presentationClock.ts";
 import { parseLook } from "./brand/bird.ts";
-import type { AgentView, ArchivedAgent, Attachment, CallBody, CallView, ClientFrame, InboxItem, Look, MemoryAction, MemoryView, Message, NewAgentInfo, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, TodoItem, UsageMeter, VoiceView } from "./types.ts";
+import type { AgentView, ArchivedAgent, Attachment, CallView, ClientFrame, InboxItem, Look, MemoryAction, MemoryView, Message, NewAgentInfo, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, TodoItem, UsageMeter, VoiceView } from "./types.ts";
 import { usageOf } from "./usage.ts";
+import { callFromBody, withPeers } from "./transfer.ts";
 import { sleepOf, sortAgents } from "./util.ts";
 
 export type ConnState = "connecting" | "open" | "closed";
@@ -44,7 +47,7 @@ export type State = {
   newAgent: NewAgentInfo | null;
 };
 
-type AudioHeader = { callId: string; seq: number; mime: string; kind?: string };
+type AudioHeader = { speaker?: import("./types.ts").RoomSeat; floorVersion?: number; callId: string; seq: number; item?: number; mime: string; kind?: string };
 
 type Handlers = {
   message: (m: Message, isNew: boolean) => void;
@@ -114,21 +117,6 @@ function newAgentOf(value: unknown): NewAgentInfo | null {
   const v = value as { projectsDir?: unknown; looks?: NewAgentInfo["looks"]; voiceChats?: unknown };
   if (typeof v.projectsDir !== "string") return null;
   return { projectsDir: v.projectsDir, looks: v.looks, ...(v.voiceChats === true ? { voiceChats: true } : {}) };
-}
-
-export function callFromBody(m: Message): CallView | null {
-  const b = m.body as CallBody | null;
-  if (!b || typeof b.callId !== "string") return null;
-  return {
-    id: b.callId,
-    agentId: m.agentId,
-    direction: b.direction,
-    status: b.status,
-    reason: b.reason ?? null,
-    startedAt: b.startedAt ?? m.createdAt,
-    endedAt: b.endedAt ?? null,
-    transcript: Array.isArray(b.transcript) ? b.transcript : []
-  };
 }
 
 function ownBundle(): string | null {
@@ -255,6 +243,8 @@ function questionSettles(item: Outgoing, m: Message): boolean {
 }
 
 export class CrewClient {
+  readonly presentations = new Presentations();
+  readonly presentationClock = new PresentationClock();
   private state: State = {
     conn: "connecting",
     ready: false,
@@ -339,6 +329,9 @@ export class CrewClient {
 
   private set(patch: Partial<State>): void {
     this.state = { ...this.state, ...patch };
+    if (patch.calls || patch.conn) this.presentations.reconcile(this.state.calls, this.state.conn !== "open");
+    if (patch.conn && patch.conn !== "open") this.presentationClock.reset();
+    if (patch.calls) this.presentationClock.reconcile(patch.calls);
     for (const fn of this.listeners) fn();
   }
 
@@ -562,7 +555,7 @@ export class CrewClient {
 
   sendCallText(agentId: string, callId: string, text: string): string {
     const item = this.makeItem("calltext", agentId, text, null);
-    this.add(item, { frame: { t: "call.text", agentId, callId, text, clientId: item.clientId } }, false);
+    this.add(item, { frame: { t: "call.text", agentId, callId, text, clientId: item.clientId, floorVersion: this.state.calls[callId]?.floor?.floorVersion } }, false);
     return item.clientId;
   }
 
@@ -768,11 +761,12 @@ export class CrewClient {
   }
 
   callFrame(frame: ClientFrame, binary?: ArrayBuffer): boolean {
+    if (frame.t === "call.accept") return this.rawSend({ ...frame, meeting: true }, binary);
     if (frame.t !== "call.start") return this.rawSend(frame, binary);
     if (!this.isOpen()) return false;
     const made = this.makeItem("call", frame.agentId, "", null);
     const item = frame.clientId ? { ...made, clientId: frame.clientId } : made;
-    this.add(item, { frame: { ...frame, clientId: item.clientId } }, false);
+    this.add(item, { frame: { ...frame, meeting: true, clientId: item.clientId } }, false);
     if (this.state.outbox.find((o) => o.clientId === item.clientId)?.sentAt != null) return true;
     this.patchItems(new Set([item.clientId]), () => null);
     return false;
@@ -921,18 +915,26 @@ export class CrewClient {
         this.applyMessage(frame.message);
         return;
       case "call":
-        this.applyCall(frame.call);
+        this.applyCall(withPeers(frame.call));
+        return;
+      case "call.presentation":
+        if (this.state.calls[frame.callId]?.floor?.floorVersion === frame.floorVersion) {
+          this.presentationClock.enqueue(frame, () => this.presentations.accept(frame, this.state.calls[frame.callId], (control) => this.rawSend(control)));
+        }
         return;
       case "call.phase":
         this.set({ phases: { ...this.state.phases, [frame.callId]: frame.phase } });
         return;
       case "call.audio":
-        this.expectBinary = { callId: frame.callId, seq: frame.seq, mime: frame.mime, kind: typeof frame.kind === "string" ? frame.kind : undefined };
+        this.expectBinary = { callId: frame.callId, floorVersion: frame.floorVersion, speaker: frame.speaker, item: frame.item, seq: frame.seq, mime: frame.mime, kind: typeof frame.kind === "string" ? frame.kind : undefined };
         return;
       case "call.stopAudio":
+        this.presentationClock.cancel(frame.callId);
         this.emit("stopAudio", frame.callId);
         return;
       case "call.moved":
+        this.presentationClock.cancel(frame.callId);
+        if (this.presentations.main()?.meta.callId === frame.callId) this.presentations.clear();
         this.emit("moved", frame.callId);
         return;
       case "banner":
@@ -973,7 +975,7 @@ export class CrewClient {
     this.settle(all.filter((m) => typeof m.body?.clientId === "string" || m.kind === "question"));
     for (const c of Object.values(calls)) {
       const prev = prevCalls[c.id];
-      if (!prev || prev.status !== c.status) this.emit("call", c, prev);
+      if (!prev || prev.status !== c.status || c.floor?.floorVersion !== prev.floor?.floorVersion) this.emit("call", c, prev);
     }
     if (rejoin) this.emit("snapshot");
     if (wasReady) {
@@ -990,7 +992,7 @@ export class CrewClient {
       const c = callFromBody(m);
       if (c) {
         const prev = this.state.calls[c.id];
-        patch.calls = { ...this.state.calls, [c.id]: c };
+        if (!prev?.floor || c.status !== "active") patch.calls = { ...this.state.calls, [c.id]: c };
         if (!prev || prev.status !== c.status) callChange = { c, prev };
       }
     }
@@ -1002,8 +1004,9 @@ export class CrewClient {
 
   private applyCall(c: CallView): void {
     const prev = this.state.calls[c.id];
+    if (prev?.floor && c.status === "active" && (!c.floor || c.floor.revision < prev.floor.revision || prev.status === "ended")) return;
     this.set({ calls: { ...this.state.calls, [c.id]: c } });
-    if (!prev || prev.status !== c.status) this.emit("call", c, prev);
+    if (!prev || prev.status !== c.status || c.floor?.floorVersion !== prev.floor?.floorVersion) this.emit("call", c, prev);
   }
 }
 

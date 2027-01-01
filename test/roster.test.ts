@@ -292,7 +292,7 @@ describe("new agents from the apps", () => {
     assert.ok(projectId);
     assert.equal(app.fake.projectTitles.get(projectId), "Маркетинг");
     const folder = join(app.fx.home, "agents", "marketing");
-    assert.deepEqual(JSON.parse(readFileSync(join(folder, "agent.json"), "utf8")), { id: "marketing", name: "Маркетинг", projectRoot: root, worktrees: true, createdAt: "2026-12-01T10:00:00.000Z" });
+    assert.deepEqual(JSON.parse(readFileSync(join(folder, "agent.json"), "utf8")), { id: "marketing", name: "Маркетинг", projectRoot: root, worktrees: true, createdAt: "2026-12-01T10:00:00.000Z", madeFolder: true });
     const area = readFileSync(join(folder, "area.md"), "utf8");
     assert.ok(area.startsWith("## Your area: {{name}}\n\nВедёт маркетинг лодочной выставки.\n\nYour project folder `{{projectRoot}}` is a git repository Crew created for you with only a README; T3 has it as a project."), area);
     const rules = readFileSync(join(folder, "RULES.md"), "utf8");
@@ -370,7 +370,7 @@ describe("new agents from the apps", () => {
     let failCommit = true;
     app = makeApp({ overrides: { git: (args, cwd) => (failCommit && args.includes("commit") ? Promise.reject(new Error("fatal: cannot commit")) : runGit(args, cwd)) } });
     const root = join(app.fx.dir, "new-projects", "scout");
-    assert.deepEqual(await app.roster.run(createCommand("Scout")), { ok: false, error: `Could not create the folder ${root}: fatal: cannot commit.` });
+    assert.deepEqual(await app.roster.run(createCommand("Scout")), { ok: false, error: `Could not create the folder ${root}: fatal: cannot commit.`, failed: true });
     assert.equal(existsSync(root), false);
     failCommit = false;
     app.fake.failNextAddProject = "An active project already exists for '/elsewhere'.";

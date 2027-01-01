@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { applyEnvFile, cleanOwnerName } from "../server/config.ts";
 import { CliError, commandTable, type Parsed, readCommand } from "./commands.ts";
+import { PROJECT_TEXT } from "../server/texts.ts";
+import { presentationInput } from "./presentation.ts";
 
 const STDIN_WAIT_MS = 10_000;
 
@@ -90,6 +92,36 @@ async function main(argv: string[]): Promise<string> {
 async function run(command: string, parsed: Parsed): Promise<string> {
   const { positional } = parsed;
   switch (command) {
+    case "draw":
+    case "demo":
+      return call(command, await presentationInput(command, parsed, readStdin));
+    case "meeting invite":
+      if (positional.length !== 1) throw new CliError("usage: crew meeting invite <target>");
+      return call("meeting", { target: positional[0] });
+    case "meeting assign": {
+      const [target, taskId, ...words] = positional;
+      if (!target || !taskId || !words.length) throw new CliError("usage: crew meeting assign <target> <task-id> <text>|-");
+      return call("meeting", { target, taskId, text: await textArg(words, "assignment") });
+    }
+    case "transfer": {
+      const thread = flag(parsed, "thread")?.trim();
+      const target = positional[0]?.trim();
+      if (thread !== undefined ? !thread || positional.length : positional.length !== 1 || !target) {
+        throw new CliError("usage: crew transfer <agent>|back|<Server>[/<agent>] [--note <text>], or crew transfer --thread <id> [--note <text>]");
+      }
+      return call("transfer", { ...(thread ? { thread } : { target }), note: flag(parsed, "note") ?? null });
+    }
+    case "directory":
+      if (positional.length > 1 || positional[0]?.startsWith("-")) throw new CliError("usage: crew directory [<Server>]");
+      return call("directory", { server: positional[0] ?? null });
+    case "project": {
+      const [action, id] = positional;
+      if (!action || !["create", "list", "archive", "restore", "remove"].includes(action) || positional.length !== (action === "list" ? 1 : 2) ||
+          (action !== "create" && (parsed.flags.has("title") || parsed.flags.has("about"))) || (action !== "list" && parsed.flags.has("all"))) {
+        throw new CliError(PROJECT_TEXT.usage);
+      }
+      return call("project", { command: action, id, title: flag(parsed, "title") ?? null, about: flag(parsed, "about") ?? null, on: flag(parsed, "on") ?? null, all: parsed.flags.has("all") });
+    }
     case "say":
       return call("say", { text: await textArg(positional, "message") });
     case "original":

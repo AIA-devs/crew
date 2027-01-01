@@ -8,10 +8,11 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import { WebSocket, WebSocketServer } from "ws";
 import { filePolicy, handleServerFile } from "../../server/serverFiles.ts";
+import { seatRoom, sentRoom, type RoomSeat, type SeatTask } from "../../server/voice/room.ts";
 import { AGENT_AREA_MAX, AGENT_PERSONA_MAX, agentNameValid, agentSlug, cleanAgentName } from "../../web/src/agentSlug.ts";
-import { BIRD_VERSION, LOOK_COLORS, LOOK_CRESTS, LOOK_SHAPES, parseLook, type Look } from "../../web/src/brand/bird.ts";
+import { BIRD_VERSION, LOOK_COLORS, LOOK_CRESTS, LOOK_SHAPES, lookKey, parseLook, type Look } from "../../web/src/brand/bird.ts";
 
-type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null; linked?: boolean };
+type SubView = { id: string; title: string; state: "active" | "queued" | "done" | "stopped"; runStatus: string | null; activity: string | null; activityAt: string | null; link: string; branch: string | null; task?: string | null; linked?: boolean; callable?: boolean };
 type AgendaItem = { id: string; text: string; task: string | null; createdAt: string; updatedAt: string };
 type ScheduleItem = { id: string; kind: "reminder" | "watch"; text: string; task: string | null; createdAt: string; nextAt: string | null; repeat: string | null; every: number | null; until: string | null; check: string | null; lastCheckAt: string | null; failing: boolean };
 type AgentActivity = { kind: "thinking" | "agents" | "web" | "memory" | "tools"; at: string };
@@ -45,7 +46,9 @@ type ArchivedAgent = { id: string; name: string; archivedAt: string; look: Look 
 type Sleep = { since: string; by: string | null } | null;
 type VoiceView = { id: string; name: string; gender: "female" | "male" | "neutral"; description: string; preview: string };
 type Message = { id: number; agentId: string; role: "andrei" | "agent" | "system"; kind: "text" | "question" | "call" | "notice" | "secret"; body: any; createdAt: string; topic?: string | null };
-type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[] };
+type CallPeer = { agentId: string; name: string; callId?: string; environment?: { name: string; url: string }; ticket?: string; look?: string | null };
+type CallView = { id: string; agentId: string; direction: "in" | "out"; status: string; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[]; from?: CallPeer & { note: string | null }; to?: CallPeer; room?: RoomSeat[]; firstAt?: string };
+type SwitchTo = { agentId: string } | { environment: string; agentId?: string } | { threadId: string };
 type Frame = Record<string, any>;
 type PullRequest = { repo: string; number: number; title: string; url: string; createdAt: string; updatedAt: string; review: "approved" | "changes_requested" | "review_required" | null; checks: "passing" | "failing" | "running" | null; conflicts: boolean; author: string | null };
 type OpenPr = { agentId: string | null; pr: PullRequest };
@@ -218,11 +221,18 @@ let messages: Message[] = [];
 let calls = new Map<string, CallView>();
 let frames: Frame[] = [];
 let timers: ReturnType<typeof setTimeout>[] = [];
-const DEFAULT_CONFIG = { createError: "", createMs: 400, lookError: "", archiveError: "", restoreError: "", greetingAfterMs: 700, callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, secretError: "", secretReplyMs: 150, secretSettleMs: 0, secretSilent: false, uploadFail: 0, uploadDelayMs: 0, uploadHold: false, memoryHold: false, memoryApplyMs: replyDelay };
+const DEFAULT_CONFIG = { createError: "", createMs: 400, lookError: "", archiveError: "", restoreError: "", greetingAfterMs: 700, callReplies: true, voiceFail: false, dropNext: 0, offline: false, rejectNext: "", raceRing: false, noMoved: false, greetingMs: 0, ttsDown: false, secretError: "", secretReplyMs: 150, secretSettleMs: 0, secretSilent: false, uploadFail: 0, uploadDelayMs: 0, uploadHold: false, memoryHold: false, memoryApplyMs: replyDelay, environments: [] as { name: string; url: string; front?: { agentId: string; name: string } | null }[], handoverMs: 300, handoverHold: false, handoverSpeechMs: 2400, legSpeechMs: 150, followMs: 8000, claimMs: 42000, switchError: "", switchSilent: false, switchAckEarly: false, switchNoLeg: false };
 let config = { ...DEFAULT_CONFIG };
 let accepted = new Map<string, string | null>();
+let successors = new Map<string, string>();
+let preopened = new Map<string, CallView>();
+let followed = new Set<string>();
+let moving = new Set<string>();
+let held: (() => void)[] = [];
+let audioSeq = new Map<string, { seq: number; item: number }>();
 let ignored: Frame[] = [];
 let bound = new Map<string, WebSocket>();
+let switchAcks = new Map<string, object>();
 let missedUnseen = new Map<string, number>();
 let t3Pending = new Map<string, number>();
 let stale: { ids: string[]; until: number } = { ids: [], until: 0 };
@@ -285,8 +295,15 @@ function reset(): void {
   seq = 100;
   config = { ...DEFAULT_CONFIG };
   accepted = new Map();
+  successors = new Map();
+  preopened = new Map();
+  followed = new Set();
+  moving = new Set();
+  held = [];
+  audioSeq = new Map();
   ignored = [];
   bound = new Map();
+  switchAcks = new Map();
   missedUnseen = new Map();
   t3Pending = new Map();
   stale = { ids: [], until: 0 };
@@ -332,10 +349,10 @@ function reset(): void {
       link: `${T3}/rvn-main`,
       ...profile("rvn", "RVN"),
       subagents: [
-        { id: "t-rvn-1", title: "Миграция отчётов на новый API", state: "active", runStatus: "running", activity: "Прогоняю тесты отчётов после переноса эндпоинтов", activityAt: ago(3), link: `${T3}/t-rvn-1`, branch: "crew/rvn/reports-a1b2" },
-        { id: "t-rvn-2", title: "Письмо клиенту по счёту", state: "active", runStatus: "completed", activity: "Черновик готов, жду решения супер-агента", activityAt: ago(26), link: `${T3}/t-rvn-2`, branch: null },
-        { id: "t-rvn-3", title: "Аудит прав доступа", state: "done", runStatus: "completed", activity: "Отчёт по доступам отправлен супер-агенту", activityAt: ago(300), link: `${T3}/t-rvn-3`, branch: null, task: "access-audit" },
-        { id: "pending-7f3a", title: "Сверка выгрузки с бухгалтерией", state: "queued", runStatus: null, activity: null, activityAt: ago(2), link: "", branch: null, task: "reports-reconcile" }
+        { id: "t-rvn-1", title: "Миграция отчётов на новый API", state: "active", runStatus: "running", activity: "Прогоняю тесты отчётов после переноса эндпоинтов", activityAt: ago(3), link: `${T3}/t-rvn-1`, branch: "crew/rvn/reports-a1b2", callable: true },
+        { id: "t-rvn-2", title: "Письмо клиенту по счёту", state: "active", runStatus: "completed", activity: "Черновик готов, жду решения супер-агента", activityAt: ago(26), link: `${T3}/t-rvn-2`, branch: null, callable: true },
+        { id: "t-rvn-3", title: "Аудит прав доступа", state: "done", runStatus: "completed", activity: "Отчёт по доступам отправлен супер-агенту", activityAt: ago(300), link: `${T3}/t-rvn-3`, branch: null, task: "access-audit", callable: true },
+        { id: "pending-7f3a", title: "Сверка выгрузки с бухгалтерией", state: "queued", runStatus: null, activity: null, activityAt: ago(2), link: "", branch: null, task: "reports-reconcile", callable: false }
       ]
     },
     {
@@ -351,9 +368,9 @@ function reset(): void {
       link: `${T3}/hb-main`,
       ...profile("heartbit", "HeartBit"),
       subagents: [
-        { id: "t-hb-1", title: "Экран онбординга", state: "active", runStatus: "running", activity: "Собираю экран выбора целей, осталось два состояния", activityAt: ago(1), link: `${T3}/t-hb-1`, branch: "crew/heartbit/onboarding-x9k2" },
-        { id: "t-hb-2", title: "Пуш-уведомления iOS", state: "active", runStatus: "failed", activity: "Сборка упала: нет профиля подписи", activityAt: ago(42), link: `${T3}/t-hb-2`, branch: "crew/heartbit/push-77aa" },
-        { id: "mcp:launch:hb-12", title: "hb-12 · Экран тарифов", state: "active", runStatus: "completed", activity: "Спек готов, жду ок на два вопроса", activityAt: ago(12), link: `${T3}/mcp%3Alaunch%3Ahb-12`, branch: null, task: "hb-12", linked: true }
+        { id: "t-hb-1", title: "Экран онбординга", state: "active", runStatus: "running", activity: "Собираю экран выбора целей, осталось два состояния", activityAt: ago(1), link: `${T3}/t-hb-1`, branch: "crew/heartbit/onboarding-x9k2", callable: true },
+        { id: "t-hb-2", title: "Пуш-уведомления iOS", state: "active", runStatus: "failed", activity: "Сборка упала: нет профиля подписи", activityAt: ago(42), link: `${T3}/t-hb-2`, branch: "crew/heartbit/push-77aa", callable: true },
+        { id: "mcp:launch:hb-12", title: "hb-12 · Экран тарифов", state: "active", runStatus: "completed", activity: "Спек готов, жду ок на два вопроса", activityAt: ago(12), link: `${T3}/mcp%3Alaunch%3Ahb-12`, branch: null, task: "hb-12", linked: true, callable: true }
       ]
     },
     { id: "recapp", name: "RECAPP", status: "idle", unread: 0, openQuestions: 0, attention: 0, contextTokens: 12000, model: "claude-fable-5-2", voiceId: "v-kari", link: `${T3}/recapp-main`, ...profile("recapp", "RECAPP"), subagents: [] },
@@ -894,6 +911,7 @@ function sortedAgents(): AgentView[] {
 reset();
 
 const clients = new Set<WebSocket>();
+const hosts = new WeakMap<WebSocket, string>();
 
 function send(ws: WebSocket, frame: object): void {
   if (ws.readyState === WebSocket.OPEN && !dead.has(ws)) ws.send(JSON.stringify(frame));
@@ -914,10 +932,14 @@ function agentById(id: string): AgentView | undefined {
   return agents.find((a) => a.id === id);
 }
 
+function withCallable(sub: SubView): SubView {
+  return { ...sub, callable: sub.callable ?? !(sub.id.startsWith("pending-") || sub.state === "queued") };
+}
+
 function updateAgent(id: string, patch: Partial<AgentView>): void {
   const a = agentById(id);
   if (!a) return;
-  Object.assign(a, patch);
+  Object.assign(a, Array.isArray(patch.subagents) ? { ...patch, subagents: (patch.subagents as SubView[]).map(withCallable) } : patch);
   broadcast({ t: "agent", agent: a });
 }
 
@@ -955,22 +977,162 @@ function replyRef(agentId: string, raw: unknown): object | undefined {
   return { id: m.id, role: m.role, text: flat.length > 280 ? `${flat.slice(0, 279)}…` : flat, ...(m.body?.via === "voice" ? { via: "voice" } : {}) };
 }
 
+function callBody(c: CallView): object {
+  return { callId: c.id, direction: c.direction, status: c.status, reason: c.reason, startedAt: c.startedAt, endedAt: c.endedAt, transcript: c.transcript, ...(c.from ? { from: c.from } : {}), ...(c.to ? { to: c.to } : {}), ...(c.room ? { room: c.room } : {}), firstAt: c.firstAt ?? c.startedAt };
+}
+
 function saveCall(c: CallView): void {
   calls.set(c.id, c);
   const m = messages.find((x) => x.kind === "call" && x.body?.callId === c.id);
-  const body = { callId: c.id, direction: c.direction, status: c.status, reason: c.reason, startedAt: c.startedAt, endedAt: c.endedAt, transcript: c.transcript };
   if (m) {
-    m.body = body;
+    m.body = callBody(c);
     broadcast({ t: "message", message: m });
   }
   broadcast({ t: "call", call: c });
   refresh(c.agentId);
 }
 
+function liveCallId(id: string): string {
+  let at = id;
+  for (let hops = 0; successors.has(at) && hops < 20; hops++) at = successors.get(at) as string;
+  return at;
+}
+
+function peerOf(c: CallView, extra: Partial<CallPeer> = {}): CallPeer {
+  return { agentId: c.agentId, name: agentById(c.agentId)?.name ?? c.agentId, ...extra };
+}
+
+function audioFrame(callId: string): { t: string; callId: string; seq: number; item: number; mime: string } {
+  const at = audioSeq.get(callId) ?? { seq: 0, item: 0 };
+  const next = { seq: at.seq + 1, item: at.item + 1 };
+  audioSeq.set(callId, next);
+  return { t: "call.audio", callId, seq: next.seq, item: next.item, mime: "audio/mpeg" };
+}
+
+function sayBeforeMove(old: CallView, text: string): void {
+  phase(old.id, "speaking");
+  const header = JSON.stringify(audioFrame(old.id));
+  const audio = silenceMp3(config.handoverSpeechMs);
+  for (const ws of clients) {
+    if (ws.readyState !== WebSocket.OPEN || dead.has(ws)) continue;
+    ws.send(header);
+    ws.send(audio, { binary: true });
+  }
+  old.transcript.push({ who: "agent", text, at: new Date().toISOString() });
+}
+
+function afterHandover(step: () => void): void {
+  if (config.handoverHold) held.push(step);
+  else later(config.handoverMs, step);
+}
+
+function announce(c: CallView): void {
+  calls.set(c.id, c);
+  post(c.agentId, c.direction === "in" ? "andrei" : "agent", "call", callBody(c));
+  broadcast({ t: "call", call: c });
+  refresh(c.agentId);
+  phase(c.id, "thinking");
+}
+
+function speakLeg(c: CallView): void {
+  later(config.legSpeechMs, () => {
+    if (calls.get(c.id)?.status === "active") speak(c, "Я на связи, продолжаем.", silenceMp3(1500));
+  });
+}
+
+function endLeg(c: CallView, to?: CallPeer): void {
+  c.status = "ended";
+  c.endedAt = new Date().toISOString();
+  if (to) c.to = to;
+  saveCall(c);
+}
+
+function legId(): string {
+  return `c${randomBytes(6).toString("hex")}`;
+}
+
+function seatOf(agentId: string, task: SeatTask | null = null): RoomSeat {
+  const a = agentById(agentId);
+  return { agentId, name: a?.name ?? agentId, look: a?.look ? lookKey(a.look) : null, environment: null, task, state: "here", leftAt: null };
+}
+
+function roomOf(c: CallView): RoomSeat[] {
+  return c.room ?? [seatOf(c.agentId)];
+}
+
+type Handover = { farewell?: boolean; task?: SeatTask | null; host?: string; settled?: () => void };
+
+function hereFor(target: { url: string }, host: string | undefined): { name: string; url: string } {
+  const own = host ? config.environments.find((e) => URL.canParse(e.url) && new URL(e.url).host === host) : undefined;
+  return own ?? config.environments.find((e) => e.url !== target.url) ?? { name: "Here", url: "http://127.0.0.1" };
+}
+
+function transferCall(oldId: string, agentId: string, note: string | null, endFirst: boolean, how: Handover = {}): { id: string } | string {
+  const old = calls.get(liveCallId(oldId));
+  const target = agentById(agentId);
+  if (!old || old.status !== "active") return "You are not in a live call: crew transfer moves a live call.";
+  if (moving.has(old.id)) return "This call is already being transferred.";
+  if (!target) return `There is no agent ${agentId}.`;
+  if (target.id === old.agentId) return "You already hold this call.";
+  if ([...calls.values()].some((c) => c.agentId === target.id && c.status === "active" && c.id !== old.id)) return `${target.name} is already in a call.`;
+  moving.add(old.id);
+  const from = peerOf(old, { callId: old.id });
+  const room = seatRoom(roomOf(old), seatOf(target.id, how.task ?? null), { agentId: old.agentId, name: from.name }, Date.now());
+  const next: CallView = { id: legId(), agentId: target.id, direction: "in", status: "active", reason: null, startedAt: new Date().toISOString(), endedAt: null, transcript: [], from: { ...from, note }, room, firstAt: old.firstAt ?? old.startedAt };
+  const to = { agentId: target.id, name: target.name, callId: next.id, look: target.look ? lookKey(target.look) : null };
+  if (how.farewell !== false) sayBeforeMove(old, `Переключаю на ${target.name}.`);
+  post(old.agentId, "system", "notice", { text: `Call transferred to ${target.name}.`, transfer: { from, to } });
+  post(target.id, "system", "notice", { text: note ? `Call transferred from ${from.name}: ${note}` : `Call transferred from ${from.name}`, transfer: { from, to } });
+  saveCall(old);
+  afterHandover(() => {
+    moving.delete(old.id);
+    if (calls.get(old.id)?.status !== "active") return;
+    const ws = bound.get(old.id);
+    if (ws) bound.set(next.id, ws);
+    successors.set(old.id, next.id);
+    if (endFirst) endLeg(old, to);
+    announce(next);
+    if (!endFirst) endLeg(old, to);
+    later(config.followMs, () => {
+      if (followed.has(next.id) || calls.get(next.id)?.status !== "active") return;
+      endLeg(next);
+      post(target.id, "system", "notice", { text: `${from.name} transferred a call here, but the app did not follow it: call ${target.name} to go on.` });
+    });
+    how.settled?.();
+    speakLeg(next);
+  });
+  return { id: next.id };
+}
+
+function transferAway(oldId: string, agentId: string, environment: { name: string; url: string }, note: string | null, how: Handover = {}): { id: string } | string {
+  const old = calls.get(liveCallId(oldId));
+  const target = agentById(agentId);
+  if (!old || old.status !== "active") return "You are not in a live call: crew transfer moves a live call.";
+  if (moving.has(old.id)) return "This call is already being transferred.";
+  if (!target) return `There is no agent ${agentId}.`;
+  moving.add(old.id);
+  const here = hereFor(environment, how.host);
+  const ticket = randomBytes(16).toString("base64url");
+  const room = seatRoom(sentRoom(roomOf(old), here), seatOf(target.id), { agentId: old.agentId, name: peerOf(old).name, environment: here }, Date.now(), environment);
+  preopened.set(ticket, { id: legId(), agentId: target.id, direction: "in", status: "active", reason: null, startedAt: new Date().toISOString(), endedAt: null, transcript: [], from: { ...peerOf(old), environment: here, note }, room, firstAt: old.firstAt ?? old.startedAt });
+  later(config.claimMs, () => preopened.delete(ticket));
+  if (how.farewell !== false) sayBeforeMove(old, `Передаю на ${environment.name}.`);
+  post(old.agentId, "system", "notice", { text: `Call transferred to ${target.name} on ${environment.name}.`, transfer: { from: peerOf(old, { callId: old.id }), to: { agentId: target.id, name: target.name, environment } } });
+  saveCall(old);
+  afterHandover(() => {
+    moving.delete(old.id);
+    if (calls.get(old.id)?.status !== "active") return;
+    endLeg(old, { agentId: target.id, name: target.name, environment, ticket, look: target.look ? lookKey(target.look) : null });
+    how.settled?.();
+  });
+  return { id: old.id };
+}
+
 function newCall(agentId: string, direction: "in" | "out", status: string, reason: string | null): CallView {
   const id = seq + 1;
-  const c: CallView = { id: `c${id}`, agentId, direction, status, reason, startedAt: new Date().toISOString(), endedAt: null, transcript: [] };
-  post(agentId, "agent", "call", { callId: c.id, direction, status, reason, startedAt: c.startedAt, endedAt: null, transcript: [] });
+  const startedAt = new Date().toISOString();
+  const c: CallView = { id: `c${id}`, agentId, direction, status, reason, startedAt, endedAt: null, transcript: [], room: [seatOf(agentId)], firstAt: startedAt };
+  post(agentId, direction === "in" ? "andrei" : "agent", "call", callBody(c));
   calls.set(c.id, c);
   broadcast({ t: "call", call: c });
   refresh(agentId);
@@ -981,10 +1143,9 @@ function phase(callId: string, p: string): void {
   broadcast({ t: "call.phase", callId, phase: p });
 }
 
-function speak(c: CallView, text: string): void {
+function speak(c: CallView, text: string, audio = silentMp3()): void {
   phase(c.id, "speaking");
-  const audio = silentMp3();
-  const header = JSON.stringify({ t: "call.audio", callId: c.id, seq: 1, mime: "audio/mpeg" });
+  const header = JSON.stringify(audioFrame(c.id));
   for (const ws of clients) {
     if (ws.readyState !== WebSocket.OPEN || dead.has(ws)) continue;
     ws.send(header);
@@ -1001,6 +1162,104 @@ function bind(callId: string, ws: WebSocket): void {
   const prev = bound.get(callId);
   if (prev && prev !== ws && !config.noMoved) send(prev, { t: "call.moved", callId });
   bound.set(callId, ws);
+}
+
+const SWITCHED_NOTE = "He switched to you himself.";
+const SWITCH_UNREADABLE = "That switch could not be read.";
+
+function switchName(value: unknown): string | null {
+  return typeof value === "string" && value.trim() && value.length <= 200 ? value.trim() : null;
+}
+
+function switchTarget(raw: unknown): SwitchTo | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const to = raw as Record<string, unknown>;
+  const keys = Object.keys(to).filter((key) => to[key] !== undefined && to[key] !== null);
+  const threadId = switchName(to.threadId);
+  const environment = switchName(to.environment);
+  const agentId = switchName(to.agentId);
+  if (keys.includes("threadId")) return threadId && keys.length === 1 ? { threadId } : null;
+  if (keys.includes("environment")) {
+    if (!environment || keys.some((key) => key !== "environment" && key !== "agentId")) return null;
+    if (!keys.includes("agentId")) return { environment };
+    return agentId ? { environment, agentId } : null;
+  }
+  return agentId && keys.length === 1 ? { agentId } : null;
+}
+
+function voiceChatFor(threadId: string): { agentId: string; task: SeatTask } | null {
+  const sub = agents.flatMap((a) => a.subagents as SubView[]).find((one) => one.id === threadId);
+  if (!sub || sub.callable === false) return null;
+  const agentId = `vc-${createHash("sha1").update(threadId).digest("hex").slice(0, 8)}`;
+  if (!agentById(agentId)) {
+    const chat: AgentView = { id: agentId, name: sub.title.slice(0, 60), status: "idle", unread: 0, openQuestions: 0, attention: 0, contextTokens: null, model: "claude-opus-5-6", voiceId: null, link: null, ...profile(agentId, sub.title), subagents: [] } as AgentView;
+    agents.push(chat);
+    broadcast({ t: "agent", agent: chat });
+  }
+  return { agentId, task: { threadId, title: sub.title } };
+}
+
+function moved(result: { id: string } | string): string | null {
+  return typeof result === "string" ? result : null;
+}
+
+function unknownServer(name: string, host: string | undefined): string {
+  const own = hereFor({ url: "" }, host);
+  const names = config.environments.filter((e) => e.name !== own.name).map((e) => e.name).join(", ") || "none";
+  return `Unknown server "${name.slice(0, 60)}"; the servers: ${names}.`;
+}
+
+function startSwitch(callId: string, to: SwitchTo, how: Handover): string | null {
+  const old = calls.get(liveCallId(callId));
+  if (!old || old.status !== "active") return "You are not in a live call: crew transfer moves a live call.";
+  const quiet = { ...how, farewell: false };
+  if ("threadId" in to) {
+    const chat = voiceChatFor(to.threadId);
+    if (!chat) return `There is no T3 thread ${to.threadId.slice(0, 200)} on this server.`;
+    return moved(transferCall(old.id, chat.agentId, SWITCHED_NOTE, false, { ...quiet, task: chat.task }));
+  }
+  if ("environment" in to) {
+    const env = config.environments.find((e) => e.name.toLowerCase() === to.environment.toLowerCase());
+    if (!env) return unknownServer(to.environment, how.host);
+    return moved(transferAway(old.id, to.agentId ?? agents[0]!.id, env, SWITCHED_NOTE, quiet));
+  }
+  return moved(transferCall(old.id, to.agentId, SWITCHED_NOTE, false, quiet));
+}
+
+function answerSwitch(ws: WebSocket, clientId: string | null, error: string | null): void {
+  if (!clientId) return;
+  const frame = error ? { t: "ack", clientId, error } : { t: "ack", clientId };
+  switchAcks.set(clientId, frame);
+  send(ws, frame);
+}
+
+function switchCall(ws: WebSocket, frame: Frame): void {
+  const callId = String(frame.callId ?? "");
+  const clientId = typeof frame.clientId === "string" && frame.clientId ? frame.clientId : null;
+  if (bound.get(callId) !== ws && bound.get(liveCallId(callId)) !== ws) {
+    ignored.push(frame);
+    return;
+  }
+  const known = clientId ? switchAcks.get(clientId) : undefined;
+  if (known) {
+    send(ws, known);
+    return;
+  }
+  const to = switchTarget(frame.to);
+  if (!to) return answerSwitch(ws, clientId, SWITCH_UNREADABLE);
+  if (config.switchSilent) return;
+  if (config.switchError) return answerSwitch(ws, clientId, config.switchError);
+  const cut = (): void => broadcast({ t: "call.stopAudio", callId: liveCallId(callId) });
+  if (config.switchNoLeg) {
+    cut();
+    later(config.handoverMs, () => answerSwitch(ws, clientId, null));
+    return;
+  }
+  const settled = (): void => answerSwitch(ws, clientId, null);
+  const error = startSwitch(callId, to, { host: hosts.get(ws), settled: config.switchAckEarly ? undefined : settled });
+  if (error) return answerSwitch(ws, clientId, error);
+  cut();
+  if (config.switchAckEarly) settled();
 }
 
 const rejected = new Map<string, string>();
@@ -1061,7 +1320,8 @@ function findQuestion(agentId: string, questionId: unknown): Message | undefined
 
 function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
   const agentId = String(frame.agentId ?? "");
-  const callId = String(frame.callId ?? "");
+  const callId = liveCallId(String(frame.callId ?? ""));
+  if (frame.callId) followed.add(callId);
   const clientId = typeof frame.clientId === "string" ? frame.clientId : "";
   if (clientId && accepted.has(clientId)) {
     ack(ws, clientId, accepted.get(clientId) ?? null);
@@ -1304,6 +1564,17 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       return;
     case "call.start": {
       if (!agentById(agentId)) return;
+      const ticket = typeof frame.ticket === "string" ? frame.ticket : "";
+      const claimed = ticket ? preopened.get(ticket) : undefined;
+      if (claimed && claimed.agentId === agentId) {
+        preopened.delete(ticket);
+        bind(claimed.id, ws);
+        announce(claimed);
+        if (clientId) ack(ws, clientId, claimed.id);
+        speakLeg(claimed);
+        return;
+      }
+      for (const [key, leg] of preopened) if (leg.agentId === agentId) preopened.delete(key);
       if (config.raceRing) {
         config.raceRing = false;
         newCall(agentId, "out", "ringing", "Хотел сам тебе позвонить");
@@ -1327,7 +1598,7 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       } else if (!existing && !ringing) {
         const greetingMs = config.greetingMs > 0 ? config.greetingMs : 200;
         phase(c.id, "speaking");
-        send(ws, { t: "call.audio", callId: c.id, seq: 1, mime: "audio/mpeg" });
+        send(ws, audioFrame(c.id));
         if (ws.readyState === WebSocket.OPEN && !dead.has(ws)) ws.send(silenceMp3(greetingMs), { binary: true });
         c.transcript.push({ who: "agent", text: "Да, слушаю.", at: new Date().toISOString() });
         saveCall(c);
@@ -1347,6 +1618,9 @@ function handle(frame: Frame, bytes: Buffer | null, ws: WebSocket): void {
       speak(c, c.reason ?? "Привет, есть вопрос.");
       return;
     }
+    case "call.switch":
+      switchCall(ws, frame);
+      return;
     case "call.decline": {
       const c = calls.get(callId);
       if (!c || c.status !== "ringing") return;
@@ -1458,6 +1732,29 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
         saveCall(c);
       }
       return json(res, 200, c ?? null);
+    }
+    case "/__mock/transfer": {
+      const result = transferCall(String(body.callId ?? ""), String(body.agentId ?? ""), body.note ? String(body.note) : null, body.endFirst === true);
+      return typeof result === "string" ? json(res, 409, { ok: false, error: result }) : json(res, 200, result);
+    }
+    case "/__mock/room": {
+      const c = calls.get(liveCallId(String(body.callId ?? "")));
+      if (!c || !Array.isArray(body.room)) return json(res, 404, { ok: false });
+      c.room = body.room as RoomSeat[];
+      saveCall(c);
+      return json(res, 200, { ok: true, callId: c.id });
+    }
+    case "/__mock/release-transfer": {
+      const steps = held;
+      held = [];
+      for (const step of steps) step();
+      return json(res, 200, { ok: true, released: steps.length });
+    }
+    case "/__mock/transfer-away": {
+      const env = body.environment && typeof body.environment.url === "string" ? { name: String(body.environment.name ?? "Elsewhere"), url: String(body.environment.url) } : null;
+      if (!env) return json(res, 400, { ok: false, error: "environment: { name, url }" });
+      const result = transferAway(String(body.callId ?? ""), String(body.agentId ?? ""), env, body.note ? String(body.note) : null, { host: req.headers.host });
+      return typeof result === "string" ? json(res, 409, { ok: false, error: result }) : json(res, 200, result);
     }
     case "/__mock/move": {
       const id = String(body.callId);
@@ -1666,7 +1963,7 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       setSleep(body.on ? { since: body.since ?? new Date().toISOString(), by: body.by ?? null } : null, "mock");
       return json(res, 200, { sleep });
     case "/__mock/speak": {
-      const c = calls.get(String(body.callId ?? ""));
+      const c = calls.get(String(body.callId ?? "")) ?? [...calls.values()].find((one) => one.status === "active" && one.agentId === body.agentId);
       if (c && c.status === "active") speak(c, String(body.text ?? "Говорю поверх."));
       return json(res, 200, { ok: !!c });
     }
@@ -1735,6 +2032,7 @@ const server = createServer((req, res) => {
     return;
   }
   if (path === "/healthz") return json(res, 200, { ok: true });
+  if (path === "/api/environments") return json(res, 200, { ok: true, environments: config.environments.map((e) => ({ name: e.name, url: e.url, front: e.front ?? null })) });
   if (path === "/api/files") {
     void upload(req, res, url);
     return;
@@ -1764,8 +2062,9 @@ const server = createServer((req, res) => {
   }
   void serveStatic(res, path);
 });
+server.keepAliveTimeout = 120_000;
 
-const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
+const wss =new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
 
 server.on("upgrade", (req, socket, head) => {
   const path = new URL(req.url ?? "/", "http://mock").pathname;
@@ -1779,6 +2078,7 @@ server.on("upgrade", (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
     clients.add(ws);
+    hosts.set(ws, req.headers.host ?? "");
     send(ws, snapshot());
     send(ws, { t: "voices", voices: VOICES });
     if (Date.now() < stale.until) {

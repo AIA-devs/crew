@@ -5,7 +5,7 @@ import { ArrowUpIcon } from "./icons.tsx";
 
 const MAX_CHARS = 2000;
 
-export function CallText({ agentId, callId, name }: { agentId: string; callId: string | null; name: string }) {
+export function CallText({ agentId, callId, name, floorVersion }: { agentId: string; callId: string | null; name: string; floorVersion?: number }) {
   const state = useSyncExternalStore(client.subscribe, client.getState);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +28,9 @@ export function CallText({ agentId, callId, name }: { agentId: string; callId: s
   const clean = text.trim();
 
   const submit = () => {
-    if (!clean || !callId) return;
+    if (!clean || !callId || !ready) return;
+    const floor = client.getState().calls[callId]?.floor;
+    if (floor?.pendingSpeaker || floor?.pendingVersion != null || floor?.floorVersion !== floorVersion) return;
     const id = client.sendCallText(agentId, callId, clean);
     pendingRef.current = id;
     setPending(id);

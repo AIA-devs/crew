@@ -1,15 +1,6 @@
+import Accessibility
 import CrewKit
 import SwiftUI
-
-enum CallSince {
-    static func of(_ session: CallSession, state: CrewState) -> Date? {
-        guard let callId = session.callId else { return nil }
-        if let call = state.calls[callId], call.direction == .incoming, let started = CrewDate.parse(call.startedAt) {
-            return started
-        }
-        return session.since
-    }
-}
 
 enum CallAction {
     @MainActor
@@ -44,14 +35,22 @@ extension CallController {
 struct CallOverlay: View {
     @Environment(CrewModel.self) private var model
     @Environment(\.colorScheme) private var scheme
+    @State private var hiddenPresentation: String?
 
     var body: some View {
         let calls = model.calls
+        let meeting = calls.session.flatMap { model.meetingLayout($0) }
         ZStack {
             if let session = calls.session, !calls.minimized {
-                CallScreen(session: session)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(2)
+                Group {
+                    if let meeting, let id = session.callId, let call = model.state.calls[id] {
+                        MeetingScreen(session: session, call: call, layout: meeting, hidden: $hiddenPresentation)
+                    } else {
+                        CallScreen(session: session)
+                    }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(2)
             } else if let call = calls.incoming {
                 IncomingCallView(call: call)
                     .id(call.id)
@@ -59,14 +58,18 @@ struct CallOverlay: View {
                     .zIndex(3)
             }
             if let toast = calls.toast {
+                let onStage: Bool = calls.session != nil && !calls.minimized
                 VStack {
-                    Spacer()
+                    if !onStage { Spacer() }
                     CallToastLabel(text: toast.text)
                         .environment(\.colorScheme, calls.coversScreen ? .dark : scheme)
-                        .padding(.bottom, 120)
+                        .frame(maxWidth: onStage ? 360 : nil)
+                        .padding(.top, onStage ? 4 : 0)
+                        .padding(.bottom, onStage ? 0 : 120)
                         .onTapGesture { calls.dismissToast() }
+                    if onStage { Spacer() }
                 }
-                .transition(.opacity.combined(with: .offset(y: 10)))
+                .transition(.opacity.combined(with: .offset(y: onStage ? -10 : 10)))
                 .zIndex(4)
                 .id(toast.id)
             }
@@ -75,8 +78,17 @@ struct CallOverlay: View {
         .animation(.spring(response: 0.36, dampingFraction: 0.9), value: calls.minimized)
         .animation(.easeOut(duration: 0.26), value: calls.incoming?.id)
         .animation(.spring(response: 0.38, dampingFraction: 0.75), value: calls.toast)
+        .onChange(of: calls.presentations.main?.id, initial: true) { _, id in
+            if hiddenPresentation != id { hiddenPresentation = nil }
+        }
+        .onChange(of: meeting?.active.id) { old, _ in
+            if old != nil, let meeting {
+                AccessibilityNotification.Announcement("Now with \(meeting.active.identity)").post()
+            }
+        }
         .onChange(of: hapticState) { old, new in
             if old.active && !new.active {
+                hiddenPresentation = nil
                 CallHaptics.end()
             } else if old.active && !old.linked && new.active && new.linked {
                 CallHaptics.connect()
@@ -128,7 +140,8 @@ struct CallMiniPill: View {
     @Environment(CrewModel.self) private var model
 
     var body: some View {
-        let name: String = model.agentName(session.agentId)
+        let meeting = model.meetingLayout(session)
+        let name = meeting?.active.identity ?? model.callName(session)
         HStack(spacing: 8) {
             Button {
                 model.calls.maximize()
@@ -138,13 +151,24 @@ struct CallMiniPill: View {
             .buttonStyle(DimOnPress())
             .accessibilityLabel(accessibility(name: name))
             .accessibilityHint("Opens the call screen")
+            if let meeting {
+                if let raised = meeting.others.first, raised.tile.hand {
+                    MeetingHand(bird: raised)
+                        .accessibilityLabel("\(raised.identity), \(raised.handLabel)")
+                }
+                MeetingButton(icon: session.muted ? "mic.slash.fill" : "mic.fill",
+                              label: session.muted ? "Unmute microphone" : "Mute microphone",
+                              selected: session.muted, disabled: session.mic == .error) {
+                    model.calls.toggleMute()
+                }
+            }
             Button {
                 model.calls.end()
             } label: {
                 Image(systemName: "phone.down.fill")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color.white)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
                     .background(CallStyle.end, in: Circle())
                     .contentShape(Circle())
             }
@@ -162,10 +186,21 @@ struct CallMiniPill: View {
     private func summary(name: String) -> some View {
         HStack(spacing: 8) {
             CallPhaseDot(phase: phase)
-            Text(name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Palette.text)
-                .lineLimit(1)
+            CallTransferWatch(transfer: session.transfer) { (shown: CallTransfer?) in
+                ZStack(alignment: .leading) {
+                    if let shown {
+                        CallJoinedText(transfer: shown, style: .bar, font: .subheadline)
+                            .transition(.opacity)
+                    } else {
+                        Text(name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.smooth(duration: 0.26), value: shown)
+            }
             CallTimer(since: since)
                 .font(.subheadline)
                 .monospacedDigit()
@@ -178,12 +213,11 @@ struct CallMiniPill: View {
     }
 
     private var since: Date? {
-        guard session.callId != nil else { return nil }
-        return CallSince.of(session, state: model.state)
+        CallClock.since(session, calls: model.state.calls)
     }
 
     private func accessibility(name: String) -> String {
-        let activity: AgentActivity? = model.state.agent(session.agentId)?.activity
+        let activity: AgentActivity? = model.speakerActivity(session)
         return "Call with \(name). \(phase.accessibility(agentName: name, activity: activity))"
     }
 }

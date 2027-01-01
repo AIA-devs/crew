@@ -18,6 +18,36 @@ How to keep it:
 
 - Fixed: when a sub-agent stops on a permission prompt or a question in T3 Code, its agent sees at once what is asked: the command, or the tool and its input, and the reason, or the question with its options. Until now it learned only that there was a prompt.
 - Sub-agents write long scripts to a file instead of nesting them in a command, so Claude Code's safety check stops them less often.
+## 0.1.0 (73) - 2026-12-31
+
+### Web and iPhone
+
+- Drawing steps appear faster, arrows are easier to see on small screens, and labels move out of the way of nearby lines.
+- The iPhone and Mac open drawings with a built-in viewer, saving a download when a bird starts presenting.
+
+### Web
+
+- Captions keep their own space so the diagram stays still while a bird talks.
+
+### Server and agents
+
+- Birds can draw connected blocks, sequences and tables with three new layouts on an updated server.
+
+## 0.1.0 (71) - 2026-12-31
+
+### Web and iPhone
+
+- On the web, iPhone and Mac, stay in one call as you ask for a bird by name or switch to another project or server. Meetings between servers require updated Crew servers with a shared peer key.
+- See which birds have a hand up and say “go ahead” to hear the first one, or call on any bird you choose.
+- Watch a bird draw a diagram or use a live test app, expand it to full screen and reopen the last presentation from its thumbnail.
+
+### Server and agents
+
+- Crew can work with [Talia](https://github.com/talialabs/talia) instead of T3 Code: set `CREW_T3=talia` in `crew.env`. Agents then know Talia's tools by their names, and thread links open Talia. Without the setting nothing changes.
+- Each server and project can have its own orchestrator, and each bird keeps its own conversation when you switch.
+- Birds can reuse diagram templates across your servers without sharing the labels, screenshots or task details.
+- Your front agent can create, archive, restore and move projects to the trash on the servers you allow.
+- You can choose Speechify for spoken replies while keeping ElevenLabs for transcription.
 
 ## 0.1.0 (69) - 2026-12-27
 

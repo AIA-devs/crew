@@ -43,15 +43,17 @@ export class T3Cli {
   private readonly bin: () => string;
   private readonly timeoutMs: number;
   private readonly warmIdleMs: number;
+  private readonly args: string[];
   private readonly warm = new Map<string, { launched: Launched; timer: ReturnType<typeof setTimeout> }>();
   lastError: string | null = null;
   lastErrorAt: string | null = null;
   lastOkAt: string | null = null;
 
-  constructor(bin: string | (() => string), opts: { timeoutMs?: number; warmIdleMs?: number } = {}) {
+  constructor(bin: string | (() => string), opts: { timeoutMs?: number; warmIdleMs?: number; args?: string[] } = {}) {
     this.bin = typeof bin === "string" ? () => bin : bin;
     this.timeoutMs = opts.timeoutMs ?? 90_000;
     this.warmIdleMs = opts.warmIdleMs ?? WARM_IDLE_MS;
+    this.args = opts.args ?? [];
   }
 
   run(args: string[], input: string, opts: FinishOptions = {}): Promise<CliResult> {
@@ -70,7 +72,7 @@ export class T3Cli {
     let code: number | null | undefined;
     try {
       bin = this.bin();
-      child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"], env: process.env });
+      child = spawn(bin, [...args, ...this.args], { stdio: ["pipe", "pipe", "pipe"], env: process.env });
     } catch (error) {
       exited = true;
       failure = `${label}: ${(error as Error).message}`;

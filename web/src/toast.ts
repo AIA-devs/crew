@@ -10,14 +10,18 @@ function emit(): void {
   for (const fn of listeners) fn();
 }
 
-export function toast(text: string, ms = 4500): void {
+export function dropToast(id: number): void {
+  if (!toasts.some((t) => t.id === id)) return;
+  toasts = toasts.filter((t) => t.id !== id);
+  emit();
+}
+
+export function toast(text: string, ms = 4500): number {
   const id = ++seq;
   toasts = [...toasts.filter((t) => t.text !== text), { id, text }];
   emit();
-  setTimeout(() => {
-    toasts = toasts.filter((t) => t.id !== id);
-    emit();
-  }, ms);
+  setTimeout(() => dropToast(id), ms);
+  return id;
 }
 
 export function useToasts(): Toast[] {

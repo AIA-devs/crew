@@ -1,5 +1,7 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { isIP } from "node:net";
+import { hostname as osHostname } from "node:os";
 import { extname, join, normalize, relative, sep } from "node:path";
 import type { Api } from "./api.ts";
 import { readBody, sendJson } from "./api.ts";
@@ -9,11 +11,19 @@ import { handleChatHistory } from "./chatSearch.ts";
 import { type FilePolicy, handleServerFile, handleServerWorkspace, parseRange } from "./serverFiles.ts";
 import { shareId, sharePart, type Shares } from "./shares.ts";
 import type { Store } from "./store.ts";
-import { INTAKE_ERRORS } from "./texts.ts";
+import { serveSheetRuntime } from "./sheet/runtime.ts";
+import { VISUAL_PATH } from "./presentation/catalog.ts";
+import { PEER_HEADER, type PeerChecker, requestPath } from "./peerKey.ts";
+import { answerPeer, ownAddress } from "./peerRequest.ts";
+import { INTAKE_ERRORS, TRANSFER_TEXT } from "./texts.ts";
 import { VIDEO_MAX_BYTES } from "./video.ts";
 import type { WsServer } from "./ws.ts";
 
 const UPLOAD_TIMEOUT_MS = 3 * 60 * 60_000;
+const WS_HOST_LOG_MS = 60_000;
+const BASE = "http://crew.local";
+const FORBIDDEN = { ok: false, error: "forbidden" };
+const BAD_TARGET = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -47,6 +57,8 @@ export type HttpDeps = {
   voicePreview?(voiceId: string, language: string | null): Promise<Buffer | null>;
   allowedOrigins?: string[];
   environments?: { name: string; url: string }[];
+  environmentFront?(name: string): { agentId: string; name: string } | null;
+  environmentName?: string | null;
   files?: Files;
   shares?: Shares;
   store?: Store;
@@ -54,6 +66,12 @@ export type HttpDeps = {
   serverFiles?: FilePolicy | null | (() => FilePolicy | null);
   art?: ArtCache;
   preToolHook?(input: Record<string, unknown>, threadId: string): Promise<object>;
+  handoff?(req: IncomingMessage, res: ServerResponse): Promise<void>;
+  admin?(req: IncomingMessage, res: ServerResponse): Promise<void>;
+  directory?(): object;
+  visuals?(): unknown[];
+  peer?: PeerChecker | null;
+  now?(): number;
 };
 
 const LOOPBACK: ReadonlySet<string> = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -72,6 +90,43 @@ async function preToolHook(deps: HttpDeps, req: IncomingMessage, res: ServerResp
 
 const INLINE_TYPES: ReadonlySet<string> = new Set([...NATIVE_IMAGE_MIMES, "application/pdf", "text/plain", "video/mp4", "video/quicktime", "video/x-m4v", "video/webm"]);
 export const FILE_SANDBOX = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
+
+const HOST = /^(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])(?::\d{1,5})?$/;
+const LOOPBACK_NAMES: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+function bareName(name: string): string {
+  return name.replace(/\.$/, "");
+}
+
+function hostnameOf(url: string): string | null {
+  return URL.canParse(url) ? bareName(new URL(url).hostname.toLowerCase()) || null : null;
+}
+
+export function machineNames(name: string = osHostname()): string[] {
+  const full = bareName(name.trim().toLowerCase());
+  if (!full || !HOST.test(full)) return [];
+  return [...new Set([full, full.split(".")[0]!])].filter(Boolean);
+}
+
+export function acceptedHosts(ownUrl: string | null, allowed: readonly string[] = [], machine: readonly string[] = machineNames()): string[] {
+  const named = [...(ownUrl ? [ownUrl] : []), ...allowed].map(hostnameOf).filter((name): name is string => name !== null);
+  return [...new Set([...named, ...machine])].filter((name) => !LOOPBACK_NAMES.has(name));
+}
+
+export function wsHostsLine(ownUrl: string | null, allowed: readonly string[] = [], machine: readonly string[] = machineNames()): string {
+  return `ws hosts: ${[...acceptedHosts(ownUrl, allowed, machine), "loopback", "any IP address"].join(", ")}`;
+}
+
+export function hostAllowed(value: string | undefined, ownUrl: string | null, allowed: readonly string[] = [], anyIp = false, machine: readonly string[] = machineNames()): boolean {
+  if (value === undefined) return false;
+  const host = value.trim().toLowerCase();
+  if (!HOST.test(host)) return false;
+  const name = bareName(host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]!);
+  if (!name) return false;
+  if (LOOPBACK_NAMES.has(name)) return true;
+  if (anyIp && isIP(name.replace(/^\[|\]$/g, "")) !== 0) return true;
+  return acceptedHosts(ownUrl, allowed, machine).includes(name);
+}
 
 export function originAllowed(origin: string | undefined, host: string | undefined, allowed: string[] = []): boolean {
   if (origin === undefined || origin === "") return true;
@@ -334,15 +389,50 @@ function serveUpload(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, 
   createReadStream(path, { start, end }).on("error", () => res.destroy()).pipe(res);
 }
 
+function serveVisuals(deps: HttpDeps, req: IncomingMessage, res: ServerResponse): void {
+  const signature = header(req.headers[PEER_HEADER]);
+  const own = ownAddress(deps.environments ?? [], deps.environmentName);
+  if (!deps.peer || !signature || !deps.visuals || !own || req.method !== "GET" || req.url !== VISUAL_PATH ||
+      !hostAllowed(header(req.headers.host), own, deps.allowedOrigins) ||
+      deps.peer.verify(signature, "GET", VISUAL_PATH, deps.environmentName ?? null, "") !== "ok") return answerPeer(res, 403, FORBIDDEN);
+  const raw = JSON.stringify(deps.visuals());
+  res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", [PEER_HEADER]: deps.peer.sign("RESPONSE", VISUAL_PATH, signature, raw) });
+  res.end(raw);
+}
+
+function serveDirectory(deps: HttpDeps, req: IncomingMessage, res: ServerResponse): void {
+  if (!deps.directory) return answerPeer(res, 404, { ok: false, error: "not found" });
+  const own = ownAddress(deps.environments ?? [], deps.environmentName);
+  if (!hostAllowed(header(req.headers.host), own, deps.allowedOrigins)) return answerPeer(res, 403, FORBIDDEN);
+  const method = req.method ?? "GET";
+  if (method !== "GET" && method !== "HEAD") return answerPeer(res, deps.peer ? 403 : 405, deps.peer ? FORBIDDEN : { ok: false, error: "use GET" });
+  if (deps.peer) {
+    const verdict = deps.peer.verify(header(req.headers[PEER_HEADER]), method, requestPath(req.url), deps.environmentName ?? null, "");
+    if (verdict === "busy") return answerPeer(res, 429, { ok: false, error: TRANSFER_TEXT.peersBusy });
+    if (verdict !== "ok") return answerPeer(res, 403, FORBIDDEN);
+  }
+  sendJson(res, 200, deps.directory());
+}
+
 export function createHttpServer(deps: HttpDeps): Server {
   const art = deps.art ?? new ArtCache();
   const serverFiles = () => (typeof deps.serverFiles === "function" ? deps.serverFiles() : (deps.serverFiles ?? null));
+  const now = () => deps.now?.() ?? Date.now();
+  let hostLoggedAt = -Infinity;
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? "/", "http://crew.local");
+    if (!URL.canParse(req.url ?? "/", BASE)) {
+      res.setHeader("connection", "close");
+      return sendJson(res, 400, { ok: false, error: "bad request" });
+    }
+    const url = new URL(req.url ?? "/", BASE);
     const path = url.pathname;
     const handle = async () => {
       if (path === "/healthz") return sendJson(res, 200, deps.health());
-      if (path === "/api/environments") return sendJson(res, 200, { ok: true, environments: deps.environments ?? [] });
+      if (path === "/api/environments") return sendJson(res, 200, { ok: true, environments: (deps.environments ?? []).map((env) => ({ ...env, front: deps.environmentFront?.(env.name) ?? null })) });
+      if (path === "/api/handoff") return deps.handoff ? deps.handoff(req, res) : sendJson(res, 404, { ok: false, error: "not found" });
+      if (path === "/api/directory") return serveDirectory(deps, req, res);
+      if (path === VISUAL_PATH) return serveVisuals(deps, req, res);
+      if (path === "/api/admin") return deps.admin ? deps.admin(req, res) : sendJson(res, 403, { ok: false, error: "forbidden" });
       if (path === "/hooks/pre-tool") return preToolHook(deps, req, res);
       if (path === "/hooks/compacted") return deps.api.compactHook(req, res, Number(url.searchParams.get("part")));
       if (path === "/api/notify") return deps.api.notify(req, res);
@@ -362,6 +452,7 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path.startsWith("/api/dev/")) return deps.api.dev(req, res, path.slice("/api/dev/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
       if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { ok: false, error: "method not allowed" });
+      if (path === "/sheet.html") return serveSheetRuntime(res, req.method === "HEAD");
       const upload = /^\/files\/(f[0-9a-f]{20})(?:\/[^/]*)?$/.exec(path);
       if (upload) return serveUpload(deps, req, res, upload[1]!, url);
       const drawn = ART_PATH.exec(path);
@@ -378,9 +469,22 @@ export function createHttpServer(deps: HttpDeps): Server {
     });
   });
   server.on("upgrade", (req, socket, head) => {
-    const path = new URL(req.url ?? "/", "http://crew.local").pathname;
+    if (!URL.canParse(req.url ?? "/", BASE)) {
+      socket.end(BAD_TARGET);
+      return;
+    }
+    const path = new URL(req.url ?? "/", BASE).pathname;
     if (path !== "/ws") {
       socket.destroy();
+      return;
+    }
+    const host = header(req.headers.host);
+    if (!hostAllowed(host, ownAddress(deps.environments ?? [], deps.environmentName), deps.allowedOrigins, true)) {
+      if (now() - hostLoggedAt >= WS_HOST_LOG_MS) {
+        hostLoggedAt = now();
+        deps.log("ws-host-rejected", { host: host === undefined ? null : host.slice(0, 200) });
+      }
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;

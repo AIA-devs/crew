@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { repoRoot } from "../server/config.ts";
 import { briefTask, freeLook, insideFolder, threadIdOf } from "../server/roster.ts";
+import { setT3Host, T3_CODE, TALIA } from "../server/t3/host.ts";
+import { threadLink } from "../server/t3/types.ts";
 import { lookKey } from "../web/src/brand/bird.ts";
 import { boot, makeApp, sentTo, startSub, type TestApp, waitFor } from "./helpers.ts";
 
@@ -37,6 +39,19 @@ describe("the pieces of crew agent create", () => {
     assert.equal(threadIdOf("https://example.com/threads/env/thr"), null);
     assert.equal(threadIdOf("two words"), null);
     assert.equal(threadIdOf(""), null);
+  });
+
+  test("with Talia a thread's link opens Talia's page, and a link of either is understood; without it Talia's is refused", () => {
+    const link = "https://app.talialabs.dev/threads/env-1/thr%3A2";
+    assert.equal(threadIdOf(link), null);
+    setT3Host(TALIA);
+    try {
+      assert.equal(threadLink("env-1", "thr:2"), link);
+      for (const written of [link, "https://app.t3.codes/threads/env-1/thr%3A2"]) assert.deepEqual(threadIdOf(written), { threadId: "thr:2", environmentId: "env-1" });
+    } finally {
+      setT3Host(T3_CODE);
+    }
+    assert.equal(threadLink("env-1", "thr:2"), "https://app.t3.codes/threads/env-1/thr%3A2");
   });
 
   test("a folder is owned when it is the root or below it, not beside it", () => {

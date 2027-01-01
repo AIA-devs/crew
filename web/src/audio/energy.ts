@@ -26,6 +26,11 @@ export class EnergyDetector {
   private scores = new Float64Array(SMOOTH_FRAMES);
   private scored = 0;
 
+  resetScores(): void {
+    this.scores.fill(0);
+    this.scored = 0;
+  }
+
   get floorDb(): number {
     return Number.isNaN(this.floor) ? QUIET_FLOOR_DB : this.floor;
   }

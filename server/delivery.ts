@@ -1,4 +1,6 @@
+import { AGENT_ID } from "./config.ts";
 import type { Store } from "./store.ts";
+import type { SwitchTarget } from "./voice/call.ts";
 
 export const PING_MS = 25_000;
 export const LOOKING_PING_MS = 10_000;
@@ -29,6 +31,39 @@ export function catchUpFrom(url: string | undefined, now: string): string | null
   const at = raw === null ? NaN : Date.parse(raw);
   if (!Number.isFinite(at) || at > Date.parse(now)) return null;
   return new Date(at).toISOString();
+}
+
+const SWITCH_NAME_MAX = 60;
+const SWITCH_THREAD_MAX = 200;
+
+function switchText(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  const clean = value.trim();
+  return clean && clean.length <= max && !/[\p{Cc}\p{Cf}]/u.test(clean) ? clean : null;
+}
+
+function switchAgent(value: unknown): string | null {
+  const agentId = switchText(value, SWITCH_NAME_MAX);
+  return agentId && AGENT_ID.test(agentId) ? agentId : null;
+}
+
+export function parseSwitch(raw: unknown): SwitchTarget | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const to = raw as Record<string, unknown>;
+  const keys = Object.keys(to).filter((key) => to[key] !== undefined && to[key] !== null);
+  if (keys.includes("threadId")) {
+    const threadId = switchText(to.threadId, SWITCH_THREAD_MAX);
+    return threadId && keys.length === 1 ? { threadId } : null;
+  }
+  if (keys.includes("environment")) {
+    const environment = switchText(to.environment, SWITCH_NAME_MAX);
+    if (!environment || keys.some((key) => key !== "environment" && key !== "agentId")) return null;
+    if (!keys.includes("agentId")) return { environment };
+    const agentId = switchAgent(to.agentId);
+    return agentId ? { environment, agentId } : null;
+  }
+  const agentId = switchAgent(to.agentId);
+  return agentId && keys.length === 1 ? { agentId } : null;
 }
 
 export class ClientFrames {
@@ -137,6 +172,13 @@ export class CallSockets<T> {
 
   unbind(callId: string): void {
     this.byCall.delete(callId);
+  }
+
+  move(fromCallId: string, toCallId: string): T | null {
+    const socket = this.byCall.get(fromCallId) ?? null;
+    if (socket === null) return null;
+    this.byCall.delete(fromCallId);
+    return this.bind(toCallId, socket);
   }
 
   release(socket: T): string[] {

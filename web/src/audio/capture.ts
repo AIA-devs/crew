@@ -335,7 +335,7 @@ class CallCapture {
     this.muted = muted;
     for (const track of this.stream?.getAudioTracks() ?? []) track.enabled = !muted;
     if (muted) {
-      this.pipeline.reset();
+      this.pipeline.finish();
       if (this.pipeline.offerPending) this.adopt();
     }
   }

@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheet</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ink: #1f2328; --muted: #6b7280; --surface: #ffffff;
+  --accent: #2f6feb; --ok: #1a8f4e; --warn: #b7700b; --danger: #cf3a32;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e6e8eb; --muted: #9aa1ab; --surface: #141619;
+    --accent: #6aa5ff; --ok: #46c07f; --warn: #efb03c; --danger: #ff6b63;
+  }
+}
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+#stage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  color: var(--ink);
+  font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  text-rendering: geometricPrecision;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#crew-layers > g {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  font-size: 38px;
+  font-weight: 500;
+}
+#crew-layers text:not([fill], [fill] *) { fill: currentColor; }
+#crew-layers text:not([stroke], [stroke] *) { stroke: none; }
+#crew-layers .soft:not([fill]) { fill: currentColor; }
+#crew-layers .soft:not([fill-opacity]) { fill-opacity: 0.14; }
+#crew-layers .soft:not([stroke]) { stroke: none; }
+#crew-layers :is(.box, .line, .arrow, .arrow2):not([fill]) { fill: none; }
+#crew-layers :is(.dash, .flow):not([stroke-dasharray]) { stroke-dasharray: 10px 12px; }
+#crew-layers :is(.t, .h, .s):not([text-anchor]) { text-anchor: middle; }
+#crew-layers :is(.t, .h, .s):not([dominant-baseline]) { dominant-baseline: central; }
+#crew-layers tspan:not([dominant-baseline]) { dominant-baseline: inherit; }
+#crew-layers .t:not([font-size]) { font-size: 38px; }
+#crew-layers .h:not([font-size]) { font-size: 46px; }
+#crew-layers .h:not([font-weight]) { font-weight: 700; }
+#crew-layers .h:not([letter-spacing]) { letter-spacing: -0.01em; }
+#crew-layers .s:not([font-size]) { font-size: 32px; }
+#crew-layers .s:not([font-weight]) { font-weight: 400; }
+#crew-layers .s:not([color]) { color: var(--muted); }
+#crew-layers .l:not([text-anchor]) { text-anchor: start; }
+#crew-layers .r:not([text-anchor]) { text-anchor: end; }
+#crew-layers .mono:not([font-family]) { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 400; }
+#crew-layers .mute:not([color]) { color: var(--muted); }
+#crew-layers .c1:not([color]) { color: var(--accent); }
+#crew-layers .c2:not([color]) { color: var(--ok); }
+#crew-layers .c3:not([color]) { color: var(--warn); }
+#crew-layers .c4:not([color]) { color: var(--danger); }
+@media (max-width: 520px) {
+  #crew-layers :is(.arrow,.arrow2,.line):not([stroke-width],[stroke-width] *) { stroke-width: 5px; }
+}
+</style>
+</head>
+<body>
+<svg id="stage" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Sheet"><defs id="crew-defs"></defs><g id="crew-layers"></g></svg>
+<script nonce="__CREW_NONCE__">
+(() => {
+  "use strict";
+  const NS = "http://www.w3.org/2000/svg";
+  const XLINK = "http://www.w3.org/1999/xlink";
+  const XML = "http://www.w3.org/XML/1998/namespace";
+  const ELEMENTS = new Set("g path rect circle ellipse line polyline polygon text tspan title desc defs linearGradient radialGradient stop".split(" "));
+  const TEXT_HOLDERS = new Set("text tspan title desc".split(" "));
+  const REFUSED = new Set("style filter".split(" "));
+  const PREFIXED = new Set("xlink:href xml:space xml:lang".split(" "));
+  const WORDS = "javascript: data: @import expression( image-set( image( cross-fade( element( src(".split(" ");
+  const DASH_UNITS = "px pt pc cm mm in %".split(" ");
+  const RESERVED = /^(?:stage$|crew-)/i;
+  const MAX_ELEMENTS = 400;
+  const SHEET_ELEMENTS = 4000;
+  const SHEET_LAYERS = 120;
+  const MAX_DEPTH = 32;
+  const MIN_DASH = 1;
+  const MAX_MOVING = 24;
+  const REF = /^#[\w.:-]+$/;
+  const URL_REF = /^url\((['"]?)#[\w.:-]+\1\)/;
+  const DASH = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?([a-z%]*)$/i;
+  const BLANK = /^[ \t\r\n]*$/;
+
+  const squeeze = (value) => value.replace(/[\s\u0000-\u001f\u007f]+/g, "").toLowerCase();
+
+  function dashAllowed(value) {
+    const trimmed = value.trim();
+    if (trimmed.toLowerCase() === "none") return true;
+    return trimmed.split(/[\s,]+/).every((part) => {
+      const match = DASH.exec(part);
+      return match !== null && DASH_UNITS.includes(match[3].toLowerCase() || "px") && parseFloat(part) >= MIN_DASH;
+    });
+  }
+
+  function urlsAllowed(flat) {
+    for (let at = flat.indexOf("url("); at !== -1; at = flat.indexOf("url(", at + 4)) {
+      if (!URL_REF.test(flat.slice(at))) return false;
+    }
+    return true;
+  }
+
+  function attributeAllowed(name, value) {
+    const lower = name.toLowerCase();
+    if (lower.startsWith("on") || lower === "xmlns" || lower.startsWith("xmlns:") || REFUSED.has(lower)) return false;
+    if (name.includes(":") && !PREFIXED.has(name)) return false;
+    if ((lower === "href" || lower === "xlink:href") && !REF.test(value)) return false;
+    if (lower === "id" && RESERVED.test(value.trim())) return false;
+    if (lower === "stroke-dasharray" && !dashAllowed(value)) return false;
+    if (value.includes("\\")) return false;
+    const flat = squeeze(value);
+    if (WORDS.some((word) => flat.includes(word))) return false;
+    return urlsAllowed(flat);
+  }
+
+  const stage = document.getElementById("stage");
+  const defs = document.getElementById("crew-defs");
+  const root = document.getElementById("crew-layers");
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const SHAPES = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]);
+  const OPEN = new Set(["path", "line", "polyline"]);
+  const UNDRAWN = new Set(["defs", "linearGradient", "radialGradient", "stop", "title", "desc"]);
+  const GEOMETRY = ["d", "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "points", "pathLength"];
+  const THEME = ["ink", "muted", "surface", "accent", "ok", "warn", "danger"];
+  const PAINTED = "path, rect, circle, ellipse, line, polyline, polygon, text, tspan";
+  const BUDGET = 190, FADE = 95, OUT = 65, HEAD = 52;
+  const FOCUS = 110, CALM = 100, PULSE = 720;
+  const BREATHE = 1600, FLOW_SPEED = 0.06, DIMMED = 0.25;
+  const ITEMS = 80, AT_REST = 600;
+  const DASHES = 1000, SHEET_DASHES = 20000;
+  const BURST_OPS = 4, BURST_MS = 50, LARGE_REPLACE = 4096;
+  const STAGE_DIAGONAL = Math.sqrt((1200 * 1200 + 750 * 750) / 2);
+  const DRAW = "cubic-bezier(0.2, 0.3, 0.3, 1)";
+  const EASE = "cubic-bezier(0.2, 0, 0, 1)";
+  const layers = new Map(), moving = new Set();
+  let focus = null, pending = null, batchTimer = null;
+  let seq = 0, dashTotal = 0;
+  let lastOp = -Infinity, burstOps = 0;
+  let frozen = false;
+  const calm = () => frozen || motion.matches;
+
+  function qualified(attr) {
+    if (attr.namespaceURI === null) return attr.name;
+    if (attr.namespaceURI === XLINK) return `xlink:${attr.localName}`;
+    if (attr.namespaceURI === XML) return `xml:${attr.localName}`;
+    return null;
+  }
+
+  function clean(top, room) {
+    const most = Math.max(0, Math.min(MAX_ELEMENTS, room));
+    let count = 0;
+    const stack = Array.from(top.childNodes).reverse().map((node) => [node, 1]);
+    while (stack.length > 0) {
+      const [node, depth] = stack.pop();
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (!TEXT_HOLDERS.has(node.parentNode.localName) && !BLANK.test(node.data)) node.remove();
+        continue;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE || node.namespaceURI !== NS || !ELEMENTS.has(node.localName) || depth > MAX_DEPTH || count >= most) {
+        node.remove();
+        continue;
+      }
+      count += 1;
+      for (const attr of Array.from(node.attributes)) {
+        const name = qualified(attr);
+        if (name === null || !attributeAllowed(name, attr.value)) node.removeAttributeNode(attr);
+      }
+      for (const child of Array.from(node.childNodes).reverse()) stack.push([child, depth + 1]);
+    }
+    return count;
+  }
+
+  function parse(svg, room) {
+    const doc = new DOMParser().parseFromString(`<svg xmlns="${NS}" xmlns:xlink="${XLINK}">${svg}</svg>`, "image/svg+xml");
+    const top = doc.documentElement;
+    if (!top || top.namespaceURI !== NS || top.localName !== "svg" || doc.getElementsByTagNameNS("*", "parsererror").length > 0) return null;
+    const count = clean(top, room);
+    const fragment = document.createDocumentFragment();
+    for (const child of Array.from(top.childNodes)) fragment.appendChild(document.importNode(child, true));
+    return { fragment, count };
+  }
+
+  function make(name, attributes) {
+    const element = document.createElementNS(NS, name);
+    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
+    return element;
+  }
+
+  function within(element, group, test) {
+    for (let node = element; node && node !== group; node = node.parentNode) if (test(node)) return node;
+    return null;
+  }
+
+  function hidden(element, group) {
+    return within(element.parentNode, group, (node) => UNDRAWN.has(node.localName)) !== null;
+  }
+
+  function classed(element, group, ...names) {
+    return within(element, group, (node) => node.classList && names.some((name) => node.classList.contains(name)));
+  }
+
+  function finish(animation, after) {
+    animation.onfinish = () => {
+      animation.cancel();
+      if (after) after();
+    };
+    return animation;
+  }
+
+  function fixBoxes(group) {
+    for (const rect of group.querySelectorAll("rect")) {
+      if (rect.hasAttribute("rx") || rect.hasAttribute("ry")) continue;
+      if (classed(rect, group, "box", "soft")) rect.setAttribute("rx", "14");
+    }
+  }
+
+  function lengthOf(element) {
+    try {
+      const length = element.getTotalLength();
+      return Number.isFinite(length) && length > 0 ? length : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  function scaleOf(element) {
+    try {
+      const m = element.getCTM();
+      const scale = m ? Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) : 1;
+      return Number.isFinite(scale) ? scale : Infinity;
+    } catch {
+      return 1;
+    }
+  }
+
+  function period(pattern) {
+    if (!pattern || pattern === "none") return 0;
+    const parts = pattern.split(/[\s,]+/).filter(Boolean).map((part) => (part.endsWith("%") ? (parseFloat(part) * STAGE_DIAGONAL) / 100 : parseFloat(part)));
+    if (parts.some((part) => !Number.isFinite(part) || part < 0)) return -1;
+    const sum = parts.reduce((total, part) => total + part, 0);
+    return parts.length % 2 === 1 ? sum * 2 : sum;
+  }
+
+  function spot(element, length, atEnd) {
+    const step = Math.min(length, 1.5);
+    const tip = element.getPointAtLength(atEnd ? length : 0);
+    const back = element.getPointAtLength(atEnd ? length - step : step);
+    return { x: tip.x, y: tip.y, angle: (Math.atan2(tip.y - back.y, tip.x - back.x) * 180) / Math.PI };
+  }
+
+  function paintOf(style) {
+    return { stroke: style.stroke, strokeOpacity: style.strokeOpacity, strokeWidth: style.strokeWidth, opacity: style.opacity };
+  }
+
+  function paintHead(head, paint) {
+    const path = head.path.style;
+    path.fill = "none";
+    path.stroke = paint.stroke;
+    path.strokeOpacity = paint.strokeOpacity;
+    path.strokeWidth = paint.strokeWidth;
+    path.strokeLinecap = "round";
+    path.strokeLinejoin = "round";
+    path.strokeDasharray = "none";
+    head.outer.style.opacity = paint.opacity;
+  }
+
+  "__CREW_LABELS__";
+  function fitText(states) {
+    const labels = states.flatMap(s => Array.from(s.group.querySelectorAll("text[data-fit]")).slice(0, 64));
+    const sizes = labels.map(el => el.getComputedTextLength());
+    labels.forEach((el, i) => {
+      const width = Number(el.getAttribute("data-fit"));
+      if (width >= 40 && width <= 1200 && sizes[i] > width) {
+        el.setAttribute("textLength", width);
+        el.setAttribute("lengthAdjust", "spacingAndGlyphs");
+      }
+    });
+  }
+  function measure(state) {
+    const seen = new Map();
+    for (const element of state.group.querySelectorAll(PAINTED)) {
+      const style = getComputedStyle(element);
+      const shape = SHAPES.has(element.localName);
+      seen.set(element, {
+        display: style.display,
+        stroke: style.stroke,
+        strokeWidth: parseFloat(style.strokeWidth) || 0,
+        strokeOpacity: parseFloat(style.strokeOpacity),
+        fill: style.fill,
+        fillOpacity: parseFloat(style.fillOpacity),
+        opacity: style.opacity,
+        pattern: style.strokeDasharray,
+        paint: paintOf(style),
+        length: shape ? lengthOf(element) : 0,
+        declared: Number(element.getAttribute("pathLength")) || 0,
+        scale: style.strokeDasharray && style.strokeDasharray !== "none" ? scaleOf(element) : 1,
+        hidden: hidden(element, state.group),
+      });
+    }
+    return seen;
+  }
+
+  function dashCount(element, entry) {
+    const unit = period(entry.pattern);
+    if (unit === 0) return 0;
+    if (entry.stroke === "none" || entry.strokeWidth <= 0) return 0;
+    if (unit < 0 || !SHAPES.has(element.localName)) return Infinity;
+    return (Math.max(entry.length, entry.declared) * Math.max(1, entry.scale)) / unit;
+  }
+
+  function tame(state, seen) {
+    for (const [element, entry] of seen) {
+      if (entry.hidden) continue;
+      const count = dashCount(element, entry);
+      if (count === 0) continue;
+      if (count <= DASHES && dashTotal + count <= SHEET_DASHES) {
+        dashTotal += count;
+        state.dashes += count;
+        continue;
+      }
+      element.style.strokeDasharray = "none";
+      entry.pattern = "none";
+      state.solid.add(element);
+    }
+  }
+
+  function headsOf(state, seen) {
+    const found = [];
+    for (const line of state.group.querySelectorAll("path, line, polyline")) {
+      const entry = seen.get(line);
+      if (!entry || entry.hidden || !entry.length) continue;
+      const hit = classed(line, state.group, "arrow", "arrow2");
+      if (!hit) continue;
+      const size = Math.min(entry.length * 0.45, Math.max(18, (entry.strokeWidth || 3) * 5.5));
+      for (const atEnd of hit.classList.contains("arrow2") ? [false, true] : [true]) found.push({ line, atEnd, size, at: spot(line, entry.length, atEnd), paint: entry.paint });
+    }
+    return found;
+  }
+
+  function buildHeads(state, found) {
+    for (const item of found) {
+      const own = item.line.getAttribute("transform");
+      const outer = make("g", { "data-crew": "head", transform: `${own ? `${own} ` : ""}translate(${item.at.x} ${item.at.y}) rotate(${item.at.angle})` });
+      const path = make("path", { d: `M${-item.size} ${-item.size * 0.58}L0 0L${-item.size} ${item.size * 0.58}` });
+      outer.appendChild(path);
+      item.line.after(outer);
+      const head = { line: item.line, outer, path, atEnd: item.atEnd };
+      paintHead(head, item.paint);
+      state.heads.push(head);
+    }
+  }
+
+  function drawables(group) {
+    const found = [];
+    const walk = (node) => {
+      for (const child of Array.from(node.children)) {
+        const name = child.localName;
+        if (UNDRAWN.has(name) || child.hasAttribute("data-crew")) continue;
+        if (name === "g") walk(child);
+        else if (name === "text" || SHAPES.has(name)) found.push(child);
+      }
+    };
+    walk(group);
+    return found;
+  }
+
+  function plan(element, entry) {
+    if (!entry || entry.display === "none") return null;
+    if (element.localName === "text") return { element, mode: "fade", ms: FADE, opacity: entry.opacity };
+    const stroked = entry.stroke !== "none" && entry.strokeWidth > 0 && entry.strokeOpacity > 0;
+    const filled = entry.fill !== "none" && entry.fillOpacity > 0;
+    if (filled) return { element, mode: "grow", ms: FADE, opacity: entry.opacity };
+    if (!stroked) return null;
+    if (!entry.length) return { element, mode: "fade", ms: FADE, opacity: entry.opacity };
+    const dashed = entry.pattern && entry.pattern !== "none";
+    if (dashed && element.hasAttribute("mask")) return { element, mode: "fade", ms: FADE, opacity: entry.opacity };
+    return { element, mode: dashed ? "mask" : "draw", ms: Math.min(175, 72 + 0.105 * entry.length), length: entry.length, width: entry.strokeWidth, opacity: entry.opacity };
+  }
+
+  function schedule(items) {
+    let at = 0;
+    let end = 0;
+    let shapeAt = 0;
+    const timed = items.map((item) => {
+      const label = item.element.localName === "text";
+      const start = label ? shapeAt : at;
+      if (!label) {
+        shapeAt = start;
+        at += item.ms * 0.4;
+      }
+      end = Math.max(end, start + item.ms);
+      return { ...item, start };
+    });
+    const k = end > BUDGET ? BUDGET / end : 1;
+    return { timed: timed.map((item) => ({ ...item, start: item.start * k, ms: item.ms * k })), total: end * k, k };
+  }
+
+  function fadeIn(element, to, delay, ms, grow) {
+    const scale = grow && !element.hasAttribute("transform");
+    if (scale) {
+      element.style.transformBox = "fill-box";
+      element.style.transformOrigin = "center";
+    }
+    const opacity = delay ? 0 : Number(to) * 0.2;
+    const frames = scale ? [{ opacity, transform: "scale(0.96)" }, { opacity: to, transform: "none" }] : [{ opacity }, { opacity: to }];
+    finish(element.animate(frames, { duration: ms, delay, easing: EASE, fill: "both" }));
+  }
+
+  function drawOn(target, length, width, ms, delay, after) {
+    const declared = Number(target.getAttribute("pathLength"));
+    const units = declared > 0 ? declared : length;
+    const pad = (width * units) / length;
+    const rest = target.style.strokeDasharray;
+    target.style.strokeDasharray = `${units}px ${units + pad * 2}px`;
+    const frames = [{ strokeDashoffset: `${delay ? units + pad : units * 0.96}px` }, { strokeDashoffset: "0px" }];
+    finish(target.animate(frames, { duration: ms, delay, easing: DRAW, fill: "both" }), () => {
+      if (rest) target.style.strokeDasharray = rest;
+      else target.style.removeProperty("stroke-dasharray");
+      if (after) after();
+    });
+  }
+
+  function drawMasked(state, item, delay) {
+    const id = `crew-reveal-${++seq}`;
+    const mask = make("mask", { id, maskUnits: "userSpaceOnUse", x: -100000, y: -100000, width: 200000, height: 200000 });
+    const copy = make(item.element.localName, {});
+    for (const name of GEOMETRY) {
+      const value = item.element.getAttribute(name);
+      if (value !== null) copy.setAttribute(name, value);
+    }
+    const width = item.width + 4;
+    for (const [key, value] of Object.entries({ fill: "none", stroke: "#fff", "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round" })) copy.setAttribute(key, String(value));
+    mask.appendChild(copy);
+    defs.appendChild(mask);
+    state.masks.push(mask);
+    item.element.setAttribute("mask", `url(#${id})`);
+    drawOn(copy, item.length, width, item.ms, delay, () => {
+      item.element.removeAttribute("mask");
+      mask.remove();
+    });
+  }
+
+  function popHead(head, delay, ms) {
+    const style = head.path.style;
+    style.transformBox = "view-box";
+    style.transformOrigin = "0px 0px";
+    finish(head.path.animate([{ opacity: 0, transform: "scale(0.5)" }, { opacity: 1, transform: "none" }], { duration: ms, delay, easing: EASE, fill: "both" }));
+  }
+
+  function pulse(element, delay, scale, base) {
+    if (calm()) return;
+    const fixed = element.hasAttribute("transform");
+    if (!fixed) {
+      element.style.transformBox = "fill-box";
+      element.style.transformOrigin = "center";
+    }
+    const frames = fixed ? [{ opacity: base }, { opacity: String(Number(base) * 0.45) }, { opacity: base }] : [{ transform: "none" }, { transform: `scale(${scale})` }, { transform: "none" }];
+    element.animate(frames, { duration: PULSE, delay, easing: "ease-in-out" });
+  }
+
+  function flowTargets(state) {
+    const found = [];
+    for (const element of state.group.querySelectorAll(".flow")) {
+      if (hidden(element, state.group)) continue;
+      if (OPEN.has(element.localName)) found.push(element);
+      else if (element.classList.contains("arrow") || element.classList.contains("arrow2")) for (const inner of element.querySelectorAll("path, line, polyline")) found.push(inner);
+    }
+    return [...new Set(found)].filter((element) => !state.solid.has(element) && !hidden(element, state.group));
+  }
+
+  function moversOf(state, seen) {
+    const flows = flowTargets(state).map((element) => ({ element, kind: "flow", unit: period(seen.get(element)?.pattern) }));
+    const breathers = Array.from(state.group.querySelectorAll(".pulse")).filter((element) => !hidden(element, state.group)).map((element) => ({ element, kind: "pulse", base: seen.get(element)?.opacity ?? "1" }));
+    const all = [...flows.filter((item) => item.unit > 0), ...breathers];
+    if (all.length < 2) return all;
+    const order = new Map(Array.from(state.group.querySelectorAll("*")).map((element, index) => [element, index]));
+    return all.sort((a, b) => (order.get(a.element) ?? 0) - (order.get(b.element) ?? 0));
+  }
+
+  function move(state, delays) {
+    if (calm()) return;
+    for (const item of state.movers) {
+      if (moving.size >= MAX_MOVING) return;
+      if (state.moving.some((animation) => animation.effect && animation.effect.target === item.element)) continue;
+      const delay = delays.get(item.element) ?? 0;
+      const animation =
+        item.kind === "flow"
+          ? item.element.animate([{ strokeDashoffset: "0px" }, { strokeDashoffset: `${-item.unit}px` }], { duration: item.unit / FLOW_SPEED, delay, iterations: Infinity, easing: "linear" })
+          : item.element.animate([{ opacity: item.base }, { opacity: String(Number(item.base) * 0.35) }], { duration: BREATHE, delay, iterations: Infinity, direction: "alternate", easing: "ease-in-out" });
+      state.moving.push(animation);
+      moving.add(animation);
+    }
+  }
+
+  function still(state) {
+    for (const animation of state.moving) {
+      animation.cancel();
+      moving.delete(animation);
+    }
+    state.moving = [];
+  }
+
+  function reveal(state, seen, offset) {
+    const delays = new Map();
+    const items = drawables(state.group).map((element) => plan(element, seen.get(element))).filter(Boolean);
+    if (calm()) {
+      for (const item of items) fadeIn(item.element, item.opacity, offset, CALM, false);
+      for (const head of state.heads) fadeIn(head.path, "1", offset, CALM, false);
+      return;
+    }
+    if (items.length > ITEMS) {
+      const to = state.group.style.opacity || "1";
+      finish(state.group.animate([{ opacity: 0 }, { opacity: to }], { duration: FADE * 2, delay: offset, easing: EASE, fill: "backwards" }));
+      for (const item of items) delays.set(item.element, offset + FADE * 2);
+      state.delays = delays;
+      return;
+    }
+    const { timed, total, k } = schedule(items);
+    for (const item of timed) {
+      const delay = offset + item.start;
+      delays.set(item.element, delay + item.ms);
+      if (item.mode === "draw") drawOn(item.element, item.length, item.width, item.ms, delay);
+      else if (item.mode === "mask") drawMasked(state, item, delay);
+      else fadeIn(item.element, item.opacity, delay, item.ms, item.mode === "grow");
+    }
+    let end = total;
+    for (const head of state.heads) {
+      const item = timed.find((entry) => entry.element === head.line);
+      const at = item ? (head.atEnd ? item.start + item.ms : item.start) : 0;
+      popHead(head, offset + at, HEAD * k);
+      end = Math.max(end, at + HEAD * k);
+    }
+    for (const element of state.group.querySelectorAll(".hl")) {
+      if (hidden(element, state.group)) continue;
+      const at = timed.reduce((latest, item) => (element === item.element || element.contains(item.element) ? Math.max(latest, item.start + item.ms) : latest), 0);
+      pulse(element, offset + at, 1.06, seen.get(element)?.opacity ?? "1");
+    }
+    for (const element of state.group.querySelectorAll(".flow, .pulse")) {
+      const at = timed.reduce((latest, item) => (element === item.element || element.contains(item.element) || item.element.contains(element) ? Math.max(latest, item.start + item.ms) : latest), 0);
+      delays.set(element, offset + Math.max(at, end));
+    }
+    state.delays = delays;
+  }
+
+  function dim(state, target, ms) {
+    const group = state.group;
+    const from = group.style.opacity || "1";
+    if (Number(from) === target && !state.dim) return;
+    if (state.dim) state.dim.cancel();
+    state.dim = null;
+    if (target === 1) group.style.removeProperty("opacity");
+    else group.style.opacity = String(target);
+    if (ms > 0 && Number(from) !== target) state.dim = group.animate([{ opacity: from }, { opacity: String(target) }], { duration: ms, easing: EASE });
+  }
+
+  function drop(state, ms) {
+    if (layers.get(state.id) === state) layers.delete(state.id);
+    still(state);
+    dashTotal = Math.max(0, dashTotal - state.dashes);
+    state.dashes = 0;
+    const gone = () => {
+      state.group.remove();
+      for (const mask of state.masks) mask.remove();
+    };
+    if (ms <= 0) return gone();
+    for (const animation of state.group.getAnimations({ subtree: true })) animation.pause();
+    for (const mask of state.masks) for (const animation of mask.getAnimations({ subtree: true })) animation.pause();
+    const from = getComputedStyle(state.group).opacity;
+    state.group.animate([{ opacity: from }, { opacity: 0 }], { duration: ms, easing: EASE, fill: "forwards" });
+    setTimeout(gone, ms);
+  }
+
+  function valid(layer) {
+    return layer !== null && typeof layer === "object" && typeof layer.id === "string" && typeof layer.svg === "string";
+  }
+
+  function drawn(except) {
+    let sum = 0;
+    for (const state of layers.values()) if (state !== except) sum += state.elements;
+    return sum;
+  }
+
+  function create(layer, except) {
+    const group = make("g", { "data-layer": layer.id });
+    const content = parse(layer.svg, SHEET_ELEMENTS - drawn(except));
+    if (content) group.appendChild(content.fragment);
+    return { id: layer.id, group, elements: content ? content.count : 0, masks: [], heads: [], dim: null, moving: [], movers: [], delays: new Map(), solid: new Set(), dashes: 0 };
+  }
+
+  function settle(states, animate) {
+    for (const state of states) {
+      layers.set(state.id, state);
+      fixBoxes(state.group);
+      if (focus !== null && focus !== state.id) state.group.style.opacity = String(DIMMED);
+    }
+    fitText(states);
+    if (typeof placeGridLabels === "function") placeGridLabels();
+    const measured = states.map((state) => measure(state));
+    const heads = states.map((state, index) => headsOf(state, measured[index]));
+    states.forEach((state, index) => {
+      tame(state, measured[index]);
+      state.movers = moversOf(state, measured[index]);
+      buildHeads(state, heads[index]);
+    });
+    if (!animate) {
+      for (const state of states) move(state, new Map());
+      return;
+    }
+    states.forEach((state, index) => {
+      reveal(state, measured[index], Math.min(index * 40, 120));
+      move(state, state.delays);
+    });
+  }
+
+  function add(layer, animate) {
+    if (!valid(layer)) return;
+    const old = layers.get(layer.id);
+    if (old && animate) return replace(layer, true);
+    if (!old && layers.size >= SHEET_LAYERS) return;
+    if (old) drop(old, 0);
+    const state = create(layer, null);
+    root.appendChild(state.group);
+    settle([state], animate);
+  }
+
+  function replace(layer, animate) {
+    if (!valid(layer)) return;
+    const old = layers.get(layer.id);
+    if (!old) return add(layer, animate);
+    const state = create(layer, old);
+    old.group.after(state.group);
+    const ms = !animate ? 0 : calm() ? CALM : OUT;
+    drop(old, ms);
+    settle([state], animate);
+  }
+
+  function erase(ids, animate) {
+    if (!Array.isArray(ids)) return;
+    const ms = !animate ? 0 : calm() ? CALM : OUT;
+    for (const id of ids) {
+      const state = layers.get(id);
+      if (state) drop(state, ms);
+    }
+    if (focus !== null && ids.includes(focus)) setFocus(null, animate);
+    if (typeof placeGridLabels === "function") placeGridLabels();
+  }
+
+  function clear(animate) {
+    const ms = !animate ? 0 : calm() ? CALM : OUT;
+    for (const state of Array.from(layers.values())) drop(state, ms);
+    focus = null;
+  }
+
+  function setFocus(id, animate) {
+    focus = typeof id === "string" && layers.has(id) ? id : null;
+    const ms = animate ? (calm() ? CALM : FOCUS) : 0;
+    for (const state of layers.values()) dim(state, focus === null || state.id === focus ? 1 : DIMMED, ms);
+    if (animate && focus !== null) pulse(layers.get(focus).group, 0, 1.025, "1");
+  }
+
+  function retitle(title) {
+    stage.setAttribute("aria-label", typeof title === "string" && title ? title : "Sheet");
+  }
+
+  function reset() {
+    for (const animation of document.getAnimations()) animation.cancel();
+    moving.clear();
+    root.replaceChildren();
+    defs.replaceChildren();
+    layers.clear();
+    focus = null;
+    clearTimeout(batchTimer);
+    pending = null;
+    dashTotal = 0;
+  }
+
+  function size(held) {
+    return held.layers.reduce((sum, layer) => sum + (valid(layer) ? (layer.svg.match(/<[A-Za-z_:]/g) || []).length : 0), 0);
+  }
+
+  function init(sheet, animate) {
+    reset();
+    const held = sheet !== null && typeof sheet === "object" ? sheet : null;
+    retitle(held ? held.title : null);
+    if (!held || held.kind !== "drawing" || !Array.isArray(held.layers)) return;
+    const states = [];
+    for (const layer of held.layers) {
+      if (!valid(layer)) continue;
+      const old = layers.get(layer.id);
+      if (old) {
+        drop(old, 0);
+        states.splice(states.indexOf(old), 1);
+      } else if (layers.size >= SHEET_LAYERS) continue;
+      const state = create(layer, null);
+      root.appendChild(state.group);
+      layers.set(state.id, state);
+      states.push(state);
+    }
+    focus = typeof held.focus === "string" && layers.has(held.focus) ? held.focus : null;
+    settle(states, animate && size(held) <= AT_REST);
+  }
+
+  function theme(value) {
+    if (value === null || typeof value !== "object") return;
+    const style = document.documentElement.style;
+    for (const key of THEME) {
+      const color = value[key];
+      if (typeof color === "string" && color.length <= 64 && CSS.supports("color", color)) style.setProperty(`--${key}`, color);
+    }
+    if (value.scheme === "light" || value.scheme === "dark") style.setProperty("color-scheme", value.scheme);
+    const heads = [];
+    for (const state of layers.values()) for (const head of state.heads) heads.push(head);
+    const paints = heads.map((head) => paintOf(getComputedStyle(head.line)));
+    heads.forEach((head, index) => paintHead(head, paints[index]));
+  }
+
+  function flush() {
+    const op = pending;
+    if (!op) return;
+    clearTimeout(batchTimer);
+    pending = null;
+    if (op.kind === "focus") setFocus(op.id, false);
+    else replace(op.layer, false);
+    lastOp = performance.now();
+  }
+
+  function apply(op) {
+    if (op === null || typeof op !== "object") return;
+    burstOps = performance.now() - lastOp > BURST_MS ? 1 : burstOps + 1;
+    const animate = burstOps <= BURST_OPS;
+    const batch = (!animate && op.kind === "focus") || (op.kind === "replace" && valid(op.layer) && (!animate || op.layer.svg.length >= LARGE_REPLACE));
+    if (pending && (!batch || pending.kind !== op.kind || pending.layer?.id !== op.layer?.id)) flush();
+    if (batch) {
+      if (!pending) batchTimer = setTimeout(flush, 16);
+      pending = op;
+      lastOp = performance.now();
+      return;
+    }
+    if (op.kind === "open") init(op.sheet, false);
+    else if (op.kind === "add") {
+      if (focus !== null) setFocus(null, animate);
+      add(op.layer, animate);
+    } else if (op.kind === "replace") replace(op.layer, animate);
+    else if (op.kind === "erase") erase(op.ids, animate);
+    else if (op.kind === "clear") clear(animate);
+    else if (op.kind === "focus") setFocus(op.id, animate);
+    else if (op.kind === "title") retitle(op.title);
+    lastOp = performance.now();
+  }
+
+  function receive(message) {
+    if (message === null || typeof message !== "object" || message.crewSheet !== 1) return;
+    if (message.type === "init") {
+      frozen = message.frozen === true;
+      theme(message.theme);
+      init(message.sheet, !frozen && message.animate === true);
+    } else if (message.type === "freeze") {
+      flush();
+      frozen = message.frozen === true;
+      if (frozen) for (const animation of document.getAnimations()) if (animation.effect?.getTiming().iterations !== Infinity) animation.finish();
+      updateMotion();
+    } else if (message.type === "op" && !frozen) apply(message.op);
+    else if (message.type === "theme") theme(message.theme);
+  }
+
+  function updateMotion() {
+    for (const state of layers.values()) {
+      still(state);
+      move(state, new Map());
+    }
+  }
+  motion.addEventListener("change", updateMotion);
+
+  Object.defineProperty(window, "crewSheet", { value: Object.freeze({ receive }), writable: false, configurable: false });
+  const framed = window.parent !== window;
+  window.addEventListener("message", (event) => {
+    if (framed && event.source === window.parent) receive(event.data);
+  });
+  if (framed) window.parent.postMessage({ crewSheet: 1, type: "ready" }, "*");
+})();
+</script>
+</body>
+</html>

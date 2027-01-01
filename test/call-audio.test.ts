@@ -344,6 +344,21 @@ describe("call audio pipeline", () => {
     assert.ok(WHILE_PLAYING.positiveSpeechThreshold > NORMAL.positiveSpeechThreshold, "still a stricter threshold against echo");
   });
 
+  test("a corrected energy trigger and a reset explicitly release a hearing hold without an utterance", async () => {
+    for (const reset of [true, false]) {
+      const { pipeline, seen, feed } = setup();
+      await feed(20, "quiet");
+      await feed(20, "speech");
+      assert.equal(seen.starts, 1);
+      if (reset) pipeline.reset();
+      else pipeline.offerSilero(silero({ speech: 0.02 }));
+      await feed(25, "quiet");
+      assert.equal(seen.gone, 1);
+      assert.equal(seen.utterances.length, 0);
+      assert.equal(pipeline.inSpeech, false);
+    }
+  });
+
   test("Silero taking over in the middle of a phrase loses no audio and does not repeat the speech start", async () => {
     const { pipeline, seen, feed, count } = setup();
     await feed(20, "quiet");

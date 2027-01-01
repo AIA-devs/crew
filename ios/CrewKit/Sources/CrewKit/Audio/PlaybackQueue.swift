@@ -29,6 +29,7 @@ public struct PlaybackQueue: Hashable, Sendable {
     private struct Entry: Hashable, Sendable {
         var token: Int
         var seq: Int
+        var leg: Int
         var greeting: Bool
         var decoded: Bool
         var duration: TimeInterval?
@@ -55,6 +56,7 @@ public struct PlaybackQueue: Hashable, Sendable {
     private var nextStart: TimeInterval = 0
     private var lastEnd: TimeInterval = -.infinity
     private var lastSeq: Int?
+    private var leg: Int = 0
 
     public init() {}
 
@@ -84,8 +86,8 @@ public struct PlaybackQueue: Hashable, Sendable {
     public mutating func enqueue(seq: Int, greeting: Bool) -> Int? {
         if let lastSeq, seq < lastSeq { return nil }
         nextToken += 1
-        let index = (entries.lastIndex { $0.seq <= seq }).map { $0 + 1 } ?? 0
-        entries.insert(Entry(token: nextToken, seq: seq, greeting: greeting, decoded: false, duration: nil), at: index)
+        let index = (entries.lastIndex { $0.leg < leg || $0.seq <= seq }).map { $0 + 1 } ?? 0
+        entries.insert(Entry(token: nextToken, seq: seq, leg: leg, greeting: greeting, decoded: false, duration: nil), at: index)
         return nextToken
     }
 
@@ -96,7 +98,7 @@ public struct PlaybackQueue: Hashable, Sendable {
         var starts: [Start] = []
         while let first = entries.first, first.decoded {
             entries.removeFirst()
-            lastSeq = max(lastSeq ?? first.seq, first.seq)
+            if first.leg == leg { lastSeq = max(lastSeq ?? first.seq, first.seq) }
             guard let duration = first.duration, duration > 0 else { continue }
             let played: TimeInterval = duration / SpeechRate.clamp(rate)
             let at = max(now + lead, nextStart)
@@ -147,6 +149,11 @@ public struct PlaybackQueue: Hashable, Sendable {
         heldUntil = -.infinity
         ducked = false
         return tokens
+    }
+
+    public mutating func nextLeg() {
+        leg += 1
+        lastSeq = nil
     }
 
     public mutating func reset() {

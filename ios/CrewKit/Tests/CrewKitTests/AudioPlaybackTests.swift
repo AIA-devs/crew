@@ -244,6 +244,39 @@ final class AudioPlaybackQueueTests: XCTestCase {
         queue.reset()
         XCTAssertNotNil(queue.enqueue(seq: 0, greeting: true))
     }
+
+    func testTheNextLegOfATransferredCallStartsItsSeqAgainAfterWhatIsStillQueued() throws {
+        var queue = PlaybackQueue()
+        let a = try XCTUnwrap(queue.enqueue(seq: 40, greeting: false))
+        let b = try XCTUnwrap(queue.enqueue(seq: 41, greeting: false))
+        _ = queue.decoded(token: a, duration: 1, now: 0)
+        XCTAssertNil(queue.enqueue(seq: 1, greeting: false))
+        queue.nextLeg()
+        XCTAssertEqual(queue.playingTokens, [a])
+        XCTAssertEqual(queue.waiting, 1)
+        let c = try XCTUnwrap(queue.enqueue(seq: 2, greeting: false))
+        let d = try XCTUnwrap(queue.enqueue(seq: 1, greeting: false))
+        XCTAssertEqual(queue.decoded(token: c, duration: 0.5, now: 0.1), [])
+        XCTAssertEqual(queue.decoded(token: d, duration: 0.5, now: 0.1), [])
+        let rest = queue.decoded(token: b, duration: 1, now: 0.2)
+        XCTAssertEqual(rest.map(\.token), [b, d, c])
+        XCTAssertEqual(rest.map(\.seq), [41, 1, 2])
+        XCTAssertEqual(rest[0].at, 1.02, accuracy: 1e-9)
+        XCTAssertEqual(rest[1].at, 2.02, accuracy: 1e-9)
+        XCTAssertEqual(rest[2].at, 2.52, accuracy: 1e-9)
+        XCTAssertNil(queue.enqueue(seq: 1, greeting: false))
+        XCTAssertNotNil(queue.enqueue(seq: 3, greeting: false))
+    }
+
+    func testALateChunkOfTheOldLegDoesNotHoldBackTheNewOne() throws {
+        var queue = PlaybackQueue()
+        let a = try XCTUnwrap(queue.enqueue(seq: 40, greeting: false))
+        queue.nextLeg()
+        let b = try XCTUnwrap(queue.enqueue(seq: 1, greeting: false))
+        XCTAssertEqual(queue.decoded(token: a, duration: 1, now: 0).map(\.seq), [40])
+        XCTAssertNotNil(queue.enqueue(seq: 2, greeting: false))
+        XCTAssertEqual(queue.decoded(token: b, duration: 1, now: 0).map(\.seq), [1])
+    }
 }
 
 final class AudioToneTests: XCTestCase {

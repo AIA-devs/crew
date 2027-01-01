@@ -24,7 +24,7 @@ export function loadVoices(file: string, root: string): Voice[] {
   return raw.map((entry, index) => {
     const item = (entry ?? {}) as Record<string, unknown>;
     const id = String(item.id ?? "");
-    if (!/^[A-Za-z0-9]{8,64}$/.test(id)) throw new Error(`${file}: voice ${index} has an invalid id`);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) throw new Error(`${file}: voice ${index} has an invalid id`);
     if (seen.has(id)) throw new Error(`${file}: duplicate voice id ${id}`);
     seen.add(id);
     const name = String(item.name ?? "").trim();

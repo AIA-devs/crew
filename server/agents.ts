@@ -21,6 +21,7 @@ import { ARCHIVE_FILE, MEMORY_BUDGET, MEMORY_FILE, RECENT_BUDGET, RECENT_FILE } 
 import { MEMORY_HEAD, rulesChange, type RulesChange, rulesInBootstrap } from "./rules.ts";
 import type { SleepState } from "./sleep.ts";
 import type { AgendaRow, AgentRow, Message, OutboxRow, SteerBody, SteerRow, Store } from "./store.ts";
+import { t3Host } from "./t3/host.ts";
 import type { ModelSelection, SteerFate, T3, T3Compaction, T3ContextTokens, T3Run } from "./t3/types.ts";
 import { COMPACT_TEXT, currentRun, isTerminal, openItem, steerPlan, T3ReadError, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { taskSection } from "./taskState.ts";
@@ -150,6 +151,10 @@ export function cleanProfile(alias: string | null, persona: string | null): Prof
   return { alias: name || null, persona: character || null };
 }
 
+export function withHostRules(rules: string): string {
+  return [rules.trimEnd(), t3Host().rules].filter(Boolean).join("\n\n");
+}
+
 export function withProfile(rules: string, profile: Profile, projectName: string): string {
   let text = rules.trimEnd();
   if (profile.alias) {
@@ -247,6 +252,7 @@ export function renderChatLine(message: Message, stamp: (iso: string) => string,
     return `${at} · you: card ${body.questionId} «${cut(String(body.task ?? ""), 80)}»: ${cut(String(body.question ?? ""), 300)} → ${answer}`;
   }
   if (message.kind === "call") {
+    if (body.floor) return null;
     const who = body.direction === "out" ? `you called ${ownerName()}` : `${ownerName()} called you`;
     const reason = body.reason ? `, reason: ${cut(String(body.reason), 200)}` : "";
     const transcript: { who: string; text: string }[] = Array.isArray(body.transcript) ? body.transcript : [];
@@ -266,13 +272,15 @@ export type AgentsDeps = {
   clock: () => Date;
   banner(key: string, level: "info" | "error", text: string | null): void;
   callActive(agentId: string, callId?: string): boolean;
-  callTook?(callId: string, runId: string, resentFrom: string | null, busy: boolean): void;
+  callTook?(callId: string, runId: string, resentFrom: string | null, busy: boolean, version?: number): void;
   callQuiet?(agentId: string): string | null;
   releasing?(threadId: string): boolean;
   onChange(agentId: string): void;
   subLines?(agentId: string): string[];
   scheduleLines?(agentId: string): string[];
   peerLines?(agentId: string): { agents: string[]; conversations: string[] };
+  serverLines?(): string[];
+  serversReady?(): Promise<void>;
   sleep?(): SleepState;
   voices?: Voice[];
   random?: () => number;
@@ -470,7 +478,8 @@ export class Agents {
       .replaceAll("{{provider}}", this.provider(agent.id))
       .replaceAll("{{subProvider}}", agent.subProvider?.[0] ?? (this.deps.cfg.subProvider || "claudeAgent"))
       .replaceAll("{{crewMaintainer}}", other)
-      .replaceAll("{{owner}}", ownerName());
+      .replaceAll("{{owner}}", ownerName())
+      .replace(/\{\{t3:(\w+)\}\}/g, (_, tool: string) => t3Host().tool(tool));
   }
 
   ownInstances(agentId: string, role: Role): string[] {
@@ -594,14 +603,14 @@ export class Agents {
 
   renderRules(agent: AgentConfig): string {
     const { shared, identity } = this.ruleSources(agent);
-    return withProfile(this.fill(agent, `${shared.trimEnd()}\n\n${identity.trim()}\n`), this.profile(agent.id), agent.name);
+    return withProfile(this.fill(agent, `${withHostRules(shared)}\n\n${identity.trim()}\n`), this.profile(agent.id), agent.name);
   }
 
   rulesVersion(agent: AgentConfig): string {
     const { shared, identity } = this.ruleSources(agent);
     const maintainer = this.crewMaintainer();
     const crew = maintainer === null ? "" : maintainer === agent.id ? "\0maintains Crew" : `\0Crew: ${maintainer}`;
-    return createHash("sha256").update(shared).update("\0").update(identity).update(crew).digest("hex").slice(0, 16);
+    return createHash("sha256").update(shared).update("\0").update(identity).update(crew).update(t3Host().rules).digest("hex").slice(0, 16);
   }
 
   writeRules(agent: AgentConfig): void {
@@ -611,7 +620,7 @@ export class Agents {
 
   subagentPreamble(agentId: string): string {
     const agent = this.config(agentId);
-    return this.fill(agent, this.readRule(join(this.deps.cfg.rulesDir, "SUBAGENT.md"), "# Crew sub-agent rules\n\nYou are a sub-agent of {{name}}. Your final text goes to {{name}}, never to {{owner}}.\n")).trim();
+    return this.fill(agent, withHostRules(this.readRule(join(this.deps.cfg.rulesDir, "SUBAGENT.md"), "# Crew sub-agent rules\n\nYou are a sub-agent of {{name}}. Your final text goes to {{name}}, never to {{owner}}.\n"))).trim();
   }
 
   moveOldMemory(agentId: string): void {
@@ -779,6 +788,18 @@ export class Agents {
 
   hasOutbox(agentId: string): boolean {
     return this.deps.store.outboxSize(agentId) > 0;
+  }
+
+  turnSent(agentId: string, callId: string): boolean {
+    const store = this.deps.store;
+    return !store.outbox(agentId).some((item) => item.call_id === callId) && store.sentToCall(agentId, callId);
+  }
+
+  withdrawTurn(agentId: string, callId: string): boolean {
+    const store = this.deps.store;
+    if (this.chains.has(`agent:${agentId}`) || store.sentToCall(agentId, callId)) return false;
+    for (const item of store.outbox(agentId)) if (item.call_id === callId) store.dequeue(item.id);
+    return true;
   }
 
   kick(agentId: string, force = false): Promise<void> {
@@ -999,7 +1020,10 @@ export class Agents {
     const { runId } = result;
     const turn = runId ?? result.into ?? null;
     const resentFrom = typeof unit.payload.resentFrom === "string" ? unit.payload.resentFrom : null;
-    if (unit.source === "andrei-call" && unit.callId && turn && (resentFrom || !unit.items.some((item) => this.waiting.has(item.id)))) this.deps.callTook?.(unit.callId, turn, resentFrom, result.busy === true);
+    if (unit.source === "andrei-call" && unit.callId && turn && (resentFrom || !unit.items.some((item) => this.waiting.has(item.id)))) {
+      const version = unit.payload.floorVersion;
+      this.deps.callTook?.(unit.callId, turn, resentFrom, result.busy === true, typeof version === "number" ? version : undefined);
+    }
     for (const item of unit.items) this.settle(item.id, result);
     if (runId && unit.source === "call-control" && isCallEnded(unit.text)) this.holdRun.set(agentId, { runId, threadId });
     const tick = this.tick(agentId, unit.items);
@@ -1484,6 +1508,7 @@ export class Agents {
     const agenda = store.agenda(agentId).map(agendaLine);
     const schedules = this.deps.scheduleLines?.(agentId) ?? [];
     const peers = this.deps.peerLines?.(agentId) ?? { agents: [], conversations: [] };
+    const servers = this.deps.serverLines?.() ?? [];
     const sleep = this.deps.sleep?.() ?? null;
     const stamp = (iso: string) => this.stamp(new Date(iso));
     const previous = this.row(agentId).current_thread_id;
@@ -1543,6 +1568,7 @@ export class Agents {
       ...(peers.agents.length > 0
         ? ["## Other super agents (crew tell <id>)", peers.agents.join("\n"), "## Your conversations with other super agents, last 3 days (crew reply <id>)", peers.conversations.length > 0 ? peers.conversations.join("\n") : "(none)"]
         : []),
+      ...(servers.length > 0 ? ["## Other Crew servers (crew transfer <Server>[/<agent>], crew directory)", servers.join("\n")] : []),
       `## What reached you since ${ownerName()}'s last message`,
       since.length > 0 ? since.join("\n") : "(nothing)",
       again ? `## The last messages of your chat with ${ownerName()} since you left this context` : `## The last messages of your chat with ${ownerName()}`,
@@ -1633,6 +1659,7 @@ export class Agents {
       if (again) started = await this.sendBack(agentId, again, opening({ again, rules: this.rulesUpdate(agentId, again.threadId)?.change ?? null }));
       if (!started) {
         if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
+        await this.deps.serversReady?.().catch(() => {});
         const message = opening({ leaving });
         const begun = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model, provider: instance, effort: this.turnEffort(agentId) });
         if (begun.selectionError) store.addEvent("agent-effort-failed", agentId, { threadId: begun.threadId, error: begun.selectionError });
@@ -1762,8 +1789,23 @@ export class Agents {
     return this.deps.voices ?? [];
   }
 
-  voiceId(agentId: string): string | null {
-    return this.deps.store.agent(agentId)?.voice_id ?? null;
+  voiceId(agentId: string, row?: { voice_id: string | null }): string | null {
+    if (this.deps.cfg.voiceMode === "speechify") {
+      const id = this.deps.store.setting(`speechifyVoice:${agentId}`);
+      return typeof id === "string" ? id : null;
+    }
+    return (row ?? this.deps.store.agent(agentId))?.voice_id ?? null;
+  }
+
+  private saveVoice(agentId: string, voiceId: string): void {
+    if (this.deps.cfg.voiceMode === "speechify") this.deps.store.setSetting(`speechifyVoice:${agentId}`, voiceId);
+    else this.deps.store.updateAgent(agentId, { voice_id: voiceId });
+  }
+
+  private availableVoice(taken: string[]): string | null {
+    const { voiceMode, voiceId } = this.deps.cfg;
+    if (voiceMode === "speechify" && !taken.includes(voiceId) && this.voices.some(v => v.id === voiceId)) return voiceId;
+    return pickVoice(this.voices, taken, this.deps.random);
   }
 
   assignVoice(agentId: string): string | null {
@@ -1771,9 +1813,9 @@ export class Agents {
     const current = this.voiceId(agentId);
     const taken = this.list.filter((agent) => agent.id !== agentId).map((agent) => this.voiceId(agent.id)).filter((id): id is string => id !== null && known.has(id));
     if (current && known.has(current) && !taken.includes(current)) return current;
-    const voiceId = pickVoice(this.voices, taken, this.deps.random);
+    const voiceId = this.availableVoice(taken);
     if (!voiceId) return current;
-    this.deps.store.updateAgent(agentId, { voice_id: voiceId });
+    this.saveVoice(agentId, voiceId);
     this.deps.store.addEvent("voice-assigned", agentId, { voiceId, previous: current });
     return voiceId;
   }
@@ -1789,10 +1831,10 @@ export class Agents {
     }
     const assigned: string[] = [];
     for (const { id, previous } of missing) {
-      const voiceId = pickVoice(this.voices, taken, this.deps.random);
+      const voiceId = this.availableVoice(taken);
       if (!voiceId) continue;
       taken.push(voiceId);
-      this.deps.store.updateAgent(id, { voice_id: voiceId });
+      this.saveVoice(id, voiceId);
       this.deps.store.addEvent("voice-assigned", id, { voiceId, previous });
       assigned.push(id);
     }
@@ -1803,7 +1845,7 @@ export class Agents {
     this.config(agentId);
     if (!this.voices.some((voice) => voice.id === voiceId)) throw new UserError(`unknown voice ${voiceId}`);
     if (this.voiceId(agentId) === voiceId) return false;
-    this.deps.store.updateAgent(agentId, { voice_id: voiceId });
+    this.saveVoice(agentId, voiceId);
     this.deps.store.addEvent("voice", agentId, { voiceId });
     this.deps.onChange(agentId);
     return true;

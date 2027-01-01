@@ -117,8 +117,7 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
         if model.calls.isDeclined(callId) { return "declined" }
         guard let session = model.calls.session else { return nil }
         if session.callId == callId { return "this call" }
-        guard let current = session.callId else { return "in-app call" }
-        return book.call(current)?.answered == true ? nil : "in-app call"
+        return book.call(of: session)?.answered == true ? nil : "in-app call"
     }
 
     private func reported(_ call: SystemCall, code: Int?) {
@@ -262,6 +261,9 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
 
     func callsChanged() {
         guard !book.isEmpty || holding else { return }
+        if let moved = book.follow(model.calls.session) {
+            renamed(moved)
+        }
         let ended = book.sync(known: model.calls.knownCalls, session: model.calls.session, now: Date())
         for entry in ended {
             provider.reportCall(with: entry.call.uuid, endedAt: nil, reason: CallKitCenter.reason(entry.end))
@@ -270,6 +272,14 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
         if book.isEmpty {
             releaseWhenIdle()
         }
+    }
+
+    private func renamed(_ call: SystemCall) {
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: call.agentId.isEmpty ? call.callId : call.agentId)
+        update.localizedCallerName = model.calls.session.map { model.callName($0) } ?? model.agentName(call.agentId)
+        provider.reportCall(with: call.uuid, updated: update)
+        diag("callkit-moved", "call=\(call.callId)", agentId: call.agentId)
     }
 
     static func reason(_ end: SystemCallEnd) -> CXCallEndedReason {

@@ -1,12 +1,15 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { attachmentsOf, durationLabel, fileUrl, isAudio, isInlineImage, sizeLabel } from "../attachments.ts";
 import type { Session } from "../callSession.ts";
-import { callFromBody, type Outgoing } from "../client.ts";
+import type { Outgoing } from "../client.ts";
 import { linkify, Markdown } from "../markdown.tsx";
+import { captionAuthor } from "../meeting.ts";
 import { clock, dayKey, dayLabel, duration, parseTime } from "../time.ts";
+import { useMissedMoves } from "../missedMoves.ts";
 import { setReply } from "../reply.ts";
 import { messageTick, outgoingTick, type Tick as TickState } from "../ticks.ts";
 import { toast } from "../toast.ts";
+import { callFromBody, transferNotice } from "../transfer.ts";
 import type { ActivityKind, AgentView, Attachment, CallView, Message, Phase, ReplyRef, TextBody } from "../types.ts";
 import { cls, prefersReducedMotion, t3Link } from "../util.ts";
 import { ActivityTag, activityOf } from "./Activity.tsx";
@@ -54,7 +57,9 @@ function CallRow({ message, call, agentName, phase, now, enter }: { message: Mes
   const mine = call.direction === "in";
   const expandable = call.transcript.length > 0 || !!call.reason;
   const bad = call.status === "missed" || call.status === "declined";
-  const extra = live ? (phase ? `${agentName} ${PHASE_WORD[phase]}` : "") : bad ? (call.reason ?? "") : call.transcript.length > 0 ? "transcript" : "";
+  const active = call.floor?.activeSpeaker;
+  const speaker = active ? [active.name, active.environment?.name].filter(Boolean).join(" · ") : agentName;
+  const extra = live ? (phase ? `${speaker} ${PHASE_WORD[phase]}` : "") : bad ? (call.reason ?? "") : call.transcript.length > 0 ? "transcript" : "";
   return (
     <div className={cls("row", mine && !bad ? "row-me" : "row-agent", enter)} data-message={message.id}>
       <div ref={box} className={cls("callrow", `callrow-${call.status}`, open && "is-open", live && "is-live")} data-call={call.id}>
@@ -79,7 +84,7 @@ function CallRow({ message, call, agentName, phase, now, enter }: { message: Mes
               )}
               {call.transcript.map((l, i) => (
                 <p key={i} className={cls("tline", `tline-${l.who}`)}>
-                  <span className="tline-who">{l.who === "andrei" ? "You" : agentName}</span>
+                  <span className="tline-who">{captionAuthor(l, agentName)}</span>
                   <span className="tline-text">{l.text}</span>
                 </p>
               ))}
@@ -117,9 +122,10 @@ export function NoticeBody({ text, link, keyPrefix }: { text: string; link: stri
 
 function Notice({ message, enter }: { message: Message; enter: string }) {
   const link = t3Link(message);
+  const missed = useMissedMoves();
   return (
     <div className={cls("notice", link !== null && "notice-t3", enter)} data-message={message.id}>
-      <NoticeBody text={String(message.body?.text ?? "")} link={link} keyPrefix={`n${message.id}`} />
+      <NoticeBody text={transferNotice(message.body, missed)} link={link} keyPrefix={`n${message.id}`} />
     </div>
   );
 }

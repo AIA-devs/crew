@@ -312,6 +312,31 @@ describe("supervisor", () => {
     assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "text" && m.role === "agent").length, 1);
   });
 
+  test("returning to a bird in a busy turn speaks only the answer to the new floor", async () => {
+    app = makeApp();
+    const { alpha } = await boot(app);
+    const call = app.stub.start("alpha");
+    const seat = { agentId: "alpha", name: "Alpha", state: "here" as const, look: null, environment: null, task: null, leftAt: null };
+    call.floor = { roomId: call.id, activeSpeaker: seat, pendingSpeaker: null, participants: [seat], floorVersion: 1, revision: 1 };
+    await app.stub.utterance(call.id, Buffer.from("First question."), "audio/wav");
+    app.clock.advance(100);
+    app.fake.answer(alpha, "Stale answer.");
+    call.floor = { ...call.floor, floorVersion: 3, revision: 3 };
+    await app.supervisor.poll();
+    assert.deepEqual(app.stub.interims, []);
+    assert.deepEqual(texts(app, "alpha"), []);
+    app.clock.advance(100);
+    await app.stub.utterance(call.id, Buffer.from("New question."), "audio/wav");
+    assert.equal(app.fake.steered.length, 1);
+    app.clock.advance(100);
+    app.fake.reply(alpha, "New answer.");
+    await app.supervisor.poll();
+    await app.supervisor.poll();
+    assert.deepEqual(app.stub.interims, []);
+    assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "New answer." }]);
+    assert.deepEqual(texts(app, "alpha"), ["New answer."]);
+  });
+
   test("failed super agent run: a notice, never an agent message", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
@@ -799,6 +824,24 @@ describe("supervisor", () => {
     await app.supervisor.poll();
     assert.deepEqual(texts(app, "alpha"), ["Да."]);
     assert.equal(app.hub.bannerFrame().text, "");
+  });
+
+  test("T3 reads that fail in the call poll write one call-poll-failed event a minute, not one per read", async () => {
+    app = makeApp();
+    await boot(app);
+    app.stub.start("alpha");
+    app.fake.dbError = "database is locked";
+    for (let i = 0; i < 20; i++) await app.supervisor.pollCalls();
+    const failed = () => app!.store.events("call-poll-failed");
+    assert.equal(failed().length, 1);
+    assert.equal(failed()[0]!.agentId, "alpha");
+    assert.match(String((failed()[0]!.detail as { error: string }).error), /database is locked/);
+    app.clock.advance(59_000);
+    await app.supervisor.pollCalls();
+    assert.equal(failed().length, 1);
+    app.clock.advance(1_000);
+    await app.supervisor.pollCalls();
+    assert.equal(failed().length, 2);
   });
 
   test("a failing T3 CLI send becomes a notice and the message is retried later", async () => {

@@ -298,6 +298,10 @@ final class CallAudioEngine {
         stopRingback()
     }
 
+    func nextLeg() {
+        queue.nextLeg()
+    }
+
     private func suspendPlayback() {
         let hadSources = !queue.playingTokens.isEmpty
         let resumes: [PlaybackQueue.Resume] = queue.rearm(now: (soundLostAt ?? now) - outputDelay)

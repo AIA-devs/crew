@@ -1,6 +1,6 @@
 import { prewarmCallAudio as prewarm, startCallAudio as startCapture, type CallAudio, type CallAudioOptions } from "./capture.ts";
 import { playClip as clip, type Clip } from "./clip.ts";
-import { unlockAudio as unlock } from "./context.ts";
+import { audioRunning as running, unlockAudio as unlock } from "./context.ts";
 import { playbackLevel as level } from "./level.ts";
 import { createPlayer as player } from "./player.ts";
 import { startVoiceMessage as record } from "./recorder.ts";
@@ -46,4 +46,8 @@ export { playCue, ThinkingCues, type Cue } from "./cues.ts";
 
 export function unlockAudio(): void {
   unlock();
+}
+
+export function audioRunning(waitMs: number): Promise<boolean> {
+  return running(waitMs);
 }

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { calls } from "../callSession.ts";
 import { client } from "../client.ts";
+import { useEnvironments } from "../environments.ts";
 import { chirp, closeNotification, notify } from "../notify.ts";
 import { setPrefs, usePref } from "../prefs.ts";
 import { announceCall, anyTabAttentive, isLeader, onCallOwner, setPresence, viewedElsewhere } from "../tabs.ts";
 import { toast, useToasts } from "../toast.ts";
+import { callSince, ownsLeg } from "../transfer.ts";
 import type { InboxItem, Message, TodoItem } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { attentionOf, cls, plainText, secretSummary, splitBanner, t3Link, truncate } from "../util.ts";
@@ -217,6 +219,7 @@ export function App() {
   const active = useActive(IDLE_MS);
   const now = useNow(30000);
   const [route, select, back, openInbox] = useRoute(narrow);
+  const environments = useEnvironments();
   const memoryOpen = useMemoryOpen();
   const newAgentOpen = useNewAgentOpen();
   const confirmOpen = useConfirmOpen();
@@ -253,14 +256,24 @@ export function App() {
     if (session) closeNewAgent();
   }, [!!session]);
 
-  const sessionKey = session ? `${session.agentId}:${session.since}` : null;
+  const sessionKey = session ? String(session.since) : null;
+  const sessionAgentId = session?.agentId ?? null;
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
+  const followedAgent = useRef<string | null>(null);
   useEffect(() => {
     setMinimized(false);
+    followedAgent.current = session?.agentId ?? null;
     if (session) closeMemory();
     if (session && session.agentId !== selectedRef.current) select(session.agentId);
   }, [sessionKey]);
+
+  useEffect(() => {
+    const was = followedAgent.current;
+    followedAgent.current = sessionAgentId;
+    if (!sessionAgentId || !was || was === sessionAgentId) return;
+    if (selectedRef.current === was || !minimized) select(sessionAgentId);
+  }, [sessionAgentId]);
 
   const viewRef = useRef({ id: selectedId, view, attention });
   viewRef.current = { id: selectedId, view, attention };
@@ -337,8 +350,8 @@ export function App() {
     const offOwner = onCallOwner((_agentId, callId) => {
       const s = calls.getState();
       if (!s) return;
-      if (s.callId && callId && s.callId === callId) {
-        calls.release(callId);
+      if (callId && ownsLeg(s, callId)) {
+        calls.release();
         toast("The call continues in another tab");
         return;
       }
@@ -354,8 +367,8 @@ export function App() {
   }, [select]);
 
   useEffect(() => {
-    if (session) announceCall(session.agentId, session.callId);
-  }, [session?.agentId, session?.callId]);
+    if (session && !session.tap) announceCall(session.agentId, session.callId);
+  }, [session?.agentId, session?.callId, session?.tap]);
 
   const sessionAgent = session ? (state.agents.find((a) => a.id === session.agentId) ?? null) : null;
   const sessionCall = session?.callId ? (state.calls[session.callId] ?? null) : null;
@@ -518,7 +531,7 @@ export function App() {
               ready={state.ready}
               selectedId={narrow ? null : selectedId}
               callAgentId={callAgentId}
-              callSince={session ? (sessionCall?.direction === "in" ? (Date.parse(sessionCall.startedAt) || session.since) : session.since) : null}
+              callSince={session ? callSince(session, sessionCall) : null}
               ringingIds={ringingIds}
               conn={state.conn}
               sleep={state.sleep}
@@ -556,6 +569,9 @@ export function App() {
           call={sessionCall}
           phase={session?.callId ? state.phases[session.callId] : undefined}
           activity={activityOf(sessionAgent)}
+          agents={state.agents}
+          calls={state.calls}
+          servers={environments}
           offline={state.conn !== "open"}
           voiceWarning={bannerParts.call.join(" ")}
           otherRing={otherRing}

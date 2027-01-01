@@ -1,3 +1,5 @@
+import { t3Host } from "./host.ts";
+
 export type RunStatus = "queued" | "starting" | "running" | "completed" | "failed" | "interrupted" | "cancelled" | "rolled_back" | string;
 
 export type T3Run = { runId: string; threadId: string; ordinal: number; status: RunStatus; requestedAt: string; completedAt: string | null };
@@ -317,5 +319,5 @@ export function steerPlan(t3: Pick<T3, "latestRun" | "runs" | "pendingRequests" 
 }
 
 export function threadLink(environmentId: string, threadId: string): string {
-  return `https://app.t3.codes/threads/${environmentId}/${encodeURIComponent(threadId)}`;
+  return `${t3Host().origins[0]}/threads/${environmentId}/${encodeURIComponent(threadId)}`;
 }

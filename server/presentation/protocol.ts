@@ -1,0 +1,69 @@
+import { checkSvg, svgElements } from "../sheet/svg.ts";
+
+type Fields = Record<string, unknown>;
+function fields(value: unknown, keys: string[]): value is Fields {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => keys.includes(key));
+}
+
+function name(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(value);
+}
+
+function title(value: unknown) {
+  return typeof value === "string" && value.length <= 160;
+}
+
+function layer(value: unknown): value is { id: string; svg: string } {
+  return fields(value, ["id", "svg", "at"]) && name(value.id) && Number.isSafeInteger(value.at) &&
+    typeof value.svg === "string" && Buffer.byteLength(value.svg) <= 16384 && checkSvg(value.svg).ok;
+}
+
+function sheet(value: unknown): boolean {
+  if (!fields(value, ["kind", "title", "layers", "focus"]) || value.kind !== "drawing" || !title(value.title) ||
+      !Array.isArray(value.layers) || value.layers.length > 120) return false;
+  const ids = new Set<string>();
+  let bytes = 0;
+  let elements = 0;
+  for (const entry of value.layers) {
+    if (!layer(entry) || ids.has(entry.id)) return false;
+    ids.add(entry.id);
+    bytes += Buffer.byteLength(entry.svg);
+    elements += svgElements(entry.svg);
+    if (bytes > 524288 || elements > 4000) return false;
+  }
+  return value.focus === null || (name(value.focus) && ids.has(value.focus));
+}
+
+function operation(value: unknown) {
+  if (!fields(value, ["kind", "id", "ids", "layer", "title"])) return false;
+  switch (value.kind) {
+    case "clear": return fields(value, ["kind"]);
+    case "title": return fields(value, ["kind", "title"]) && title(value.title);
+    case "focus": return fields(value, ["kind", "id"]) && (name(value.id) || value.id === null);
+    case "erase": return fields(value, ["kind", "ids"]) && Array.isArray(value.ids) && value.ids.length <= 120 && value.ids.every(name);
+    case "add":
+    case "replace": return fields(value, ["kind", "layer"]) && layer(value.layer);
+    default: return false;
+  }
+}
+
+function demo(value: unknown) {
+  if (!fields(value, ["action", "paused", "cursor", "jpeg"]) || typeof value.paused !== "boolean" ||
+      !title(value.action) || typeof value.jpeg !== "string" || value.jpeg.length > 700000 ||
+      (value.jpeg && (!value.jpeg.startsWith("/9j/") || !/^[a-zA-Z0-9+/]+=*$/.test(value.jpeg)))) return false;
+  const p = value.cursor;
+  return p === undefined || (fields(p, ["x", "y", "click"]) && Number.isSafeInteger(p.click) &&
+    typeof p.x === "number" && p.x >= 0 && p.x <= 960 && typeof p.y === "number" && p.y >= 0 && p.y <= 600);
+}
+
+export function validPresentation(frame: unknown): boolean {
+  if (!fields(frame, ["t", "callId", "agentId", "floorVersion", "id", "rev", "event", "title", "kind", "item", "sheet", "demo", "op"])) return false;
+  if (frame.t !== "call.presentation" || typeof frame.id !== "string" || frame.id.length > 64 || !title(frame.title) ||
+      typeof frame.rev !== "number" || !Number.isSafeInteger(frame.rev) || frame.rev < 0 ||
+      (frame.item !== undefined && !Number.isSafeInteger(frame.item))) return false;
+  if (frame.event === "end") return !frame.demo && !frame.sheet && !frame.op;
+  if (!frame.id || !frame.rev || typeof frame.event !== "string" || !["start", "update", "snapshot"].includes(frame.event)) return false;
+  if (frame.kind === "demo") return !frame.sheet && !frame.op && demo(frame.demo);
+  if (frame.kind !== "drawing" || frame.demo) return false;
+  return frame.event === "update" ? !frame.sheet && operation(frame.op) : !frame.op && sheet(frame.sheet);
+}

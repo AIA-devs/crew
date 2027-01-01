@@ -78,8 +78,10 @@ public struct SubView: Codable, Hashable, Sendable, Identifiable {
     public var link: String
     public var branch: String?
     public var task: String?
+    public var linked: Bool
+    public var callable: Bool?
 
-    public init(id: String, title: String, state: SubState, runStatus: String? = nil, activity: String? = nil, activityAt: String? = nil, link: String = "", branch: String? = nil, task: String? = nil) {
+    public init(id: String, title: String, state: SubState, runStatus: String? = nil, activity: String? = nil, activityAt: String? = nil, link: String = "", branch: String? = nil, task: String? = nil, linked: Bool = false, callable: Bool? = nil) {
         self.id = id
         self.title = title
         self.state = state
@@ -89,10 +91,12 @@ public struct SubView: Codable, Hashable, Sendable, Identifiable {
         self.link = link
         self.branch = branch
         self.task = task
+        self.linked = linked
+        self.callable = callable
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, state, runStatus, activity, activityAt, link, branch, task
+        case id, title, state, runStatus, activity, activityAt, link, branch, task, linked, callable
     }
 
     public init(from decoder: Decoder) throws {
@@ -106,6 +110,8 @@ public struct SubView: Codable, Hashable, Sendable, Identifiable {
         link = c.lenient(String.self, .link) ?? ""
         branch = c.lenient(String.self, .branch)
         task = c.lenient(String.self, .task)
+        linked = c.lenient(Bool.self, .linked) ?? false
+        callable = c.lenient(Bool.self, .callable)
     }
 }
 
@@ -427,21 +433,115 @@ public struct TranscriptLine: Codable, Hashable, Sendable {
     public var text: String
     public var at: String
 
-    public init(who: String, text: String, at: String) {
+    public var speaker: RoomSeat?
+    public var floorVersion: Int?
+    public var utteranceId: String?
+
+    public init(who: String, text: String, at: String, speaker: RoomSeat? = nil, floorVersion: Int? = nil, utteranceId: String? = nil) {
+        self.speaker = speaker
+        self.floorVersion = floorVersion
+        self.utteranceId = utteranceId
         self.who = who
         self.text = text
         self.at = at
     }
 
     enum CodingKeys: String, CodingKey {
-        case who, text, at
+        case who, text, at, speaker, floorVersion, utteranceId
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        speaker = c.lenient(RoomSeat.self, .speaker)
+        floorVersion = c.lenient(Int.self, .floorVersion)
+        utteranceId = c.lenient(String.self, .utteranceId)
         who = c.lenient(String.self, .who) ?? "agent"
         text = c.lenient(String.self, .text) ?? ""
         at = c.lenient(String.self, .at) ?? ""
+    }
+}
+
+public struct CallEnvironment: Codable, Hashable, Sendable {
+    public var name: String
+    public var url: String
+
+    public init(name: String, url: String) {
+        self.name = name
+        self.url = url
+    }
+}
+
+public struct CallPeer: Codable, Hashable, Sendable {
+    public var agentId: String
+    public var name: String
+    public var callId: String?
+    public var environment: CallEnvironment?
+    public var ticket: String?
+    public var look: Look?
+
+    public init(agentId: String, name: String, callId: String? = nil, environment: CallEnvironment? = nil, ticket: String? = nil, look: Look? = nil) {
+        self.agentId = agentId
+        self.name = name
+        self.callId = callId
+        self.environment = environment
+        self.ticket = ticket
+        self.look = look
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agentId, name, callId, environment, ticket, look
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agentId = try c.decode(String.self, forKey: .agentId)
+        name = c.lenient(String.self, .name) ?? ""
+        callId = c.lenient(String.self, .callId)
+        environment = c.lenient(CallEnvironment.self, .environment)
+        ticket = c.lenient(String.self, .ticket)
+        look = c.lenient(Look.self, .look)
+    }
+}
+
+public struct CallOrigin: Codable, Hashable, Sendable {
+    public var agentId: String
+    public var name: String
+    public var callId: String?
+    public var environment: CallEnvironment?
+    public var ticket: String?
+    public var note: String?
+
+    public init(agentId: String, name: String, callId: String? = nil, environment: CallEnvironment? = nil, ticket: String? = nil, note: String? = nil) {
+        self.agentId = agentId
+        self.name = name
+        self.callId = callId
+        self.environment = environment
+        self.ticket = ticket
+        self.note = note
+    }
+
+    public init(_ peer: CallPeer, note: String? = nil) {
+        self.init(agentId: peer.agentId, name: peer.name, callId: peer.callId, environment: peer.environment, ticket: peer.ticket, note: note)
+    }
+
+    public var peer: CallPeer {
+        CallPeer(agentId: agentId, name: name, callId: callId, environment: environment, ticket: ticket)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case note
+    }
+
+    public init(from decoder: Decoder) throws {
+        let peer = try CallPeer(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(peer, note: c.lenient(String.self, .note))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try peer.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(note, forKey: .note)
     }
 }
 
@@ -454,8 +554,14 @@ public struct CallView: Codable, Hashable, Sendable, Identifiable {
     public var startedAt: String
     public var endedAt: String?
     public var transcript: [TranscriptLine]
+    public var from: CallOrigin?
+    public var to: CallPeer?
+    public var room: [RoomSeat]?
+    public var floor: MeetingFloor?
+    public var firstAt: String?
 
-    public init(id: String, agentId: String, direction: CallDirection, status: CallStatus, reason: String? = nil, startedAt: String, endedAt: String? = nil, transcript: [TranscriptLine] = []) {
+    public init(id: String, agentId: String, direction: CallDirection, status: CallStatus, reason: String? = nil, startedAt: String, endedAt: String? = nil, transcript: [TranscriptLine] = [], from: CallOrigin? = nil, to: CallPeer? = nil, room: [RoomSeat]? = nil, firstAt: String? = nil, floor: MeetingFloor? = nil) {
+        self.floor = floor
         self.id = id
         self.agentId = agentId
         self.direction = direction
@@ -464,12 +570,30 @@ public struct CallView: Codable, Hashable, Sendable, Identifiable {
         self.startedAt = startedAt
         self.endedAt = endedAt
         self.transcript = transcript
+        self.from = from
+        self.to = to
+        self.room = room
+        self.firstAt = firstAt
     }
 
     public var isLive: Bool { status == .active || status == .ringing }
 
+    public var firstDate: Date? {
+        firstAt.flatMap(CrewDate.parse)
+    }
+
+    public func keeping(_ earlier: CallView?) -> CallView {
+        guard let earlier, earlier.id == id else { return self }
+        if status == .active, let floor = earlier.floor, earlier.status == .ended || (self.floor?.revision ?? -1) < floor.revision { return earlier }
+        var merged = self
+        if merged.floor == nil { merged.floor = earlier.floor }
+        if merged.room == nil { merged.room = earlier.room }
+        if merged.firstAt == nil { merged.firstAt = earlier.firstAt }
+        return merged
+    }
+
     enum CodingKeys: String, CodingKey {
-        case id, agentId, direction, status, reason, startedAt, endedAt, transcript
+        case id, agentId, direction, status, reason, startedAt, endedAt, transcript, from, to, room, firstAt, floor
     }
 
     public init(from decoder: Decoder) throws {
@@ -482,6 +606,11 @@ public struct CallView: Codable, Hashable, Sendable, Identifiable {
         startedAt = c.lenient(String.self, .startedAt) ?? ""
         endedAt = c.lenient(String.self, .endedAt)
         transcript = (c.lenient([Lossy<TranscriptLine>].self, .transcript) ?? []).compactMap(\.value)
+        from = c.lenient(CallOrigin.self, .from)
+        to = c.lenient(CallPeer.self, .to)
+        floor = c.lenient(MeetingFloor.self, .floor)
+        room = c.lenient([Lossy<RoomSeat>].self, .room).map { RoomSeat.room($0.compactMap(\.value)) }
+        firstAt = c.lenient(String.self, .firstAt)
     }
 }
 

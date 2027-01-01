@@ -3,12 +3,14 @@ import { createPortal } from "react-dom";
 import { MAX_SPEECH_RATE, MIN_SPEECH_RATE } from "../audio/stretch.ts";
 import { attachmentLabel, attachmentsOf } from "../attachments.ts";
 import { client, type ConnState } from "../client.ts";
+import { useMissedMoves } from "../missedMoves.ts";
 import { setPrefs, usePref, type LeftPanel, type Theme } from "../prefs.ts";
 import { clock, duration, listTime } from "../time.ts";
+import { transferNotice } from "../transfer.ts";
 import type { AgentView, InboxItem, Message, SleepState, TodoItem, UsageMeter } from "../types.ts";
 import { toast } from "../toast.ts";
 import { useNow } from "../useNow.ts";
-import { agentDot, attentionOf, cls, count, inboxSummary, inboxTone, isPendingSecret, openTodos, plainText, prefersReducedMotion, secretSummary, type Dot } from "../util.ts";
+import { agentDot, attentionOf, cls, count, DOT_LABEL, inboxSummary, inboxTone, isPendingSecret, openTodos, plainText, prefersReducedMotion, secretSummary } from "../util.ts";
 import { previews } from "../voicePreview.ts";
 import { Avatar, CrewLogo } from "./Avatar.tsx";
 import { EnvSwitcher } from "./EnvSwitcher.tsx";
@@ -20,15 +22,6 @@ import { RateSample } from "./VoicePicker.tsx";
 import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, NotebookIcon, PhoneIcon, PinIcon, PinOffIcon, PlusIcon, SettingsIcon, SunIcon } from "./icons.tsx";
 
 const CONN_LABEL: Record<ConnState, string> = { open: "Connected", connecting: "Connecting…", closed: "Offline" };
-
-export const DOT_LABEL: Record<Dot, string> = {
-  wait: "waiting for you",
-  work: "working",
-  quiet: "idle",
-  call: "in a call",
-  error: "error",
-  refresh: "refreshing memory"
-};
 
 export function ConnIndicator({ conn }: { conn: ConnState }) {
   return (
@@ -88,7 +81,7 @@ function lastVisible(messages: Message[]): Message | null {
   return null;
 }
 
-function previewOf(m: Message | null, agentName: string): { text: string; at: string | null } {
+function previewOf(m: Message | null, agentName: string, missed: ReadonlySet<string>): { text: string; at: string | null } {
   if (!m) return { text: "", at: null };
   const b = m.body ?? {};
   if (m.kind === "question") return { text: plainText(String(b.question ?? "")), at: m.createdAt };
@@ -97,7 +90,7 @@ function previewOf(m: Message | null, agentName: string): { text: string; at: st
     const status = b.status === "missed" ? "Missed call" : b.status === "declined" ? "Declined call" : b.direction === "in" ? "Outgoing call" : "Incoming call";
     return { text: status, at: m.createdAt };
   }
-  if (m.kind === "notice" || m.role === "system") return { text: String(b.text ?? ""), at: m.createdAt };
+  if (m.kind === "notice" || m.role === "system") return { text: transferNotice(b, missed), at: m.createdAt };
   const text = plainText(String(b.text ?? ""));
   if (m.role === "andrei") return { text: b.via === "voice" ? `You: voice message` : `You: ${text || attachmentLabel(attachmentsOf(b))}`, at: m.createdAt };
   return { text: text || agentName, at: m.createdAt };
@@ -184,11 +177,12 @@ function AgentRow({
     const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && (e.clientX !== 0 || e.clientY !== 0);
     onMenu({ agentId: agent.id, x: inside ? e.clientX : r.left + 16, y: inside ? e.clientY : r.bottom - 4, row: e.currentTarget, phone });
   };
+  const missed = useMissedMoves();
   const attention = attentionOf(agent);
   const dot = agentDot(agent, inCall || ringing);
   const openQuestion = [...messages].reverse().find((m) => (m.kind === "question" && m.body?.status === "open") || isPendingSecret(m));
   const last = lastVisible(messages);
-  const preview = openQuestion ? previewOf(openQuestion, agent.name) : previewOf(last, agent.name);
+  const preview = openQuestion ? previewOf(openQuestion, agent.name, missed) : previewOf(last, agent.name, missed);
   const lastAt = last?.createdAt ?? preview.at;
   const counterValue = attention > 0 ? attention : agent.unread;
   const counterTone = attention > 0 ? "wait" : "quiet";

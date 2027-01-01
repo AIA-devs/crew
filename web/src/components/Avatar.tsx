@@ -50,8 +50,8 @@ function useAgentLook(id: string, given: Look | null | undefined): Look | null {
   return stored ? lookFromKey(stored) : null;
 }
 
-export function useAgentTint(id: string): string | null {
-  const look = useAgentLook(id, undefined);
+export function useAgentTint(id: string, given?: Look | null): string | null {
+  const look = useAgentLook(id, given);
   return useMemo(() => agentTint(id, look), [id, look]);
 }
 

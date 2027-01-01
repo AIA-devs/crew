@@ -2,9 +2,10 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { T3Cli } from "./cli.ts";
 import { continuationState } from "./continuation.ts";
+import { T3_CODE, type T3Host } from "./host.ts";
 import { T3NotSentError, T3Organizer, T3OrganizeError, T3RefusedError, type UploadImage } from "./organize.ts";
 import { T3Reader } from "./read.ts";
-import { atLeast, FINISHES_ANSWERS, liveServer, runningBin } from "./runtime.ts";
+import { liveServer, runningBin } from "./runtime.ts";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -38,19 +39,23 @@ export class RealT3 implements T3 {
   readonly organizer: T3Organizer;
   private readonly settingsFile: string;
   private readonly runtimeFile: string;
+  private readonly host: T3Host;
   private readonly worktreesDir: string;
   runWaitMs = 10_000;
 
-  constructor(opts: { db: string; bin: string | null; versionsDir?: string; environmentIdFile?: string; runtimeFile?: string; cliTimeoutMs?: number; worktreesDir?: string; organizeTimeoutMs?: number }) {
+  constructor(opts: { db: string; bin: string | null; versionsDir?: string; environmentIdFile?: string; runtimeFile?: string; cliTimeoutMs?: number; worktreesDir?: string; organizeTimeoutMs?: number; host?: T3Host; home?: string }) {
     const runtimeFile = opts.runtimeFile ?? join(dirname(opts.db), "server-runtime.json");
     this.runtimeFile = runtimeFile;
     const versions = opts.versionsDir ?? join(dirname(dirname(opts.db)), "runtime", "versions");
-    const bin = () => runningBin({ runtimeFile, versions, bin: opts.bin });
+    const host = opts.host ?? T3_CODE;
+    this.host = host;
+    const bin = () => runningBin({ runtimeFile, versions, bin: opts.bin, find: host.bin });
+    const cli = { timeoutMs: opts.cliTimeoutMs, args: host.args(opts.home ?? dirname(dirname(opts.db))) };
     this.reader = new T3Reader(opts.db, opts.environmentIdFile ?? join(dirname(opts.db), "environment-id"));
-    this.cli = new T3Cli(bin, { timeoutMs: opts.cliTimeoutMs });
+    this.cli = new T3Cli(bin, cli);
     this.settingsFile = join(dirname(opts.db), "settings.json");
     this.worktreesDir = opts.worktreesDir ?? join(dirname(dirname(opts.db)), "worktrees");
-    this.organizer = new T3Organizer({ cli: new T3Cli(bin, { timeoutMs: opts.cliTimeoutMs }), runtimeFile, timeoutMs: opts.organizeTimeoutMs });
+    this.organizer = new T3Organizer({ cli: new T3Cli(bin, cli), runtimeFile, timeoutMs: opts.organizeTimeoutMs });
   }
 
   thread(threadId: string): T3Thread | null {
@@ -98,7 +103,7 @@ export class RealT3 implements T3 {
   }
 
   finishesAnswers(): boolean {
-    return atLeast(liveServer(this.runtimeFile)?.version, FINISHES_ANSWERS);
+    return this.host.finishesAnswers(liveServer(this.runtimeFile)?.version ?? null);
   }
 
   finalAnswers(runId: string): T3Answer[] {

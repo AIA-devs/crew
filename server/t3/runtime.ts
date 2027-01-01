@@ -53,10 +53,13 @@ function newestBin(versions: string): string {
   return newest ? join(versions, newest, "t3") : "t3";
 }
 
-export function runningBin(opts: { runtimeFile: string; versions: string; bin: string | null }): string {
+export function versionBin(versions: string, version: string | null): string {
+  const own = version ? join(versions, version, "t3") : null;
+  return own && existsSync(own) ? own : newestBin(versions);
+}
+
+export function runningBin(opts: { runtimeFile: string; versions: string; bin: string | null; find: (versions: string, version: string | null) => string }): string {
   const server = liveServer(opts.runtimeFile);
   if (!server) throw new T3CliError("T3 is not running");
-  if (opts.bin) return opts.bin;
-  const own = server.version ? join(opts.versions, server.version, "t3") : null;
-  return own && existsSync(own) ? own : newestBin(opts.versions);
+  return opts.bin ?? opts.find(opts.versions, server.version);
 }

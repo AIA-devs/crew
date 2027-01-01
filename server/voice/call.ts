@@ -1,28 +1,37 @@
 import { randomBytes } from "node:crypto";
 import { loadavg } from "node:os";
 import { cachedSpeech } from "./cache.ts";
-import { normalizeLanguage } from "./language.ts";
-import { CREW_MESSAGES, isSilent, ownerHeader, stripControl } from "../protocol.ts";
-import { TEXT } from "../texts.ts";
-import { MP3_MIME, splitSentences, type SpeechChunk, type VoiceProvider, waitPhrase } from "./provider.ts";
+import { errorText, UserError } from "../errors.ts";
+import { CREW_MESSAGES, isSilent, ownerHeader } from "../protocol.ts";
+import { TEXT, TRANSFER_TEXT } from "../texts.ts";
+import { MP3_MIME, type SpeechChunk, type VoiceProvider, waitPhrase } from "./provider.ts";
 import { Prefetch, single } from "./stream.ts";
-import { WAV_MIME, wavMs } from "./wav.ts";
 import type { LiveTranscription } from "./live.ts";
 import { isNoise, type PhraseSound } from "./stray.ts";
+import type { FloorLine, GuestRequest, Output } from "./floor.ts";
+import type { Meetings } from "./meeting.ts";
+import { copySeat, type MeetingFloor, leftNow, type RoomSeat, type SeatPlace, type SeatTask, seatRoom, sentRoom } from "./room.ts";
+import { chunkMs, cleanReply, commonLength, estimateMs, joinPieces, meaningful, type Part, type PartTimes, pause, phraseLanguage, plan, rounded, speechLanguage, textLanguage, timed, unfinished, words } from "./spoken.ts";
 
-export type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; endedAt: string | null; transcript: { who: "andrei" | "agent"; text: string; at: string }[]; notice?: boolean };
+export type { RoomSeat } from "./room.ts";
+export { estimateMs, joinPieces, unfinished } from "./spoken.ts";
 
+export type CallPeer = { agentId: string; name: string; callId?: string; environment?: { name: string; url: string }; ticket?: string; look?: string | null };
+export type CallOrigin = CallPeer & { note: string | null };
+export type CallView = { id: string; agentId: string; direction: "in" | "out"; status: "ringing" | "active" | "ended" | "missed" | "declined"; reason: string | null; startedAt: string; firstAt: string; endedAt: string | null; transcript: FloorLine[]; floor?: MeetingFloor; from?: CallOrigin; to?: CallPeer; room?: RoomSeat[]; notice?: boolean };
+export type Arrival = { from: CallPeer; note: string | null; lastWords: string | null; language: string | null; intro?: string[]; room?: RoomSeat[]; firstAt?: string | null };
+export type SwitchTarget = { agentId: string } | { environment: string; agentId?: string } | { threadId: string };
 export type Announcement = { text: string; language: "ru" | "en" };
 
 export type CallDeps = {
   voice: VoiceProvider;
   home: string;
-  sendToAgent(agentId: string, text: string, source: "call-control" | "andrei-call", callId: string): Promise<void | { merged?: boolean; runId?: string | null; into?: string | null; busy?: boolean; queued?: boolean }>;
+  sendToAgent(agentId: string, text: string, source: "call-control" | "andrei-call", callId: string, opts?: { steer?: boolean }): Promise<void | { merged?: boolean; runId?: string | null; into?: string | null; busy?: boolean; queued?: boolean }>;
   agentBusy?(agentId: string): boolean;
   saveCall(call: CallView): void;
   postMissedReason(agentId: string, reason: string): void;
   broadcast(msg: object): void;
-  sendAudio(callId: string, header: { t: "call.audio"; callId: string; seq: number; mime: string; item: number }, bytes: Buffer): number | void;
+  sendAudio(callId: string, header: { t: "call.audio"; callId: string; seq: number; mime: string; item: number; kind?: string; speaker?: RoomSeat; floorVersion?: number }, bytes: Buffer): number | void;
   now?(): Date;
   ringTimeoutMs?: number;
   fillerDelayMs?: number;
@@ -39,6 +48,20 @@ export type CallDeps = {
   online?(callId: string): Promise<boolean>;
   speechRate?(): number;
   log?(kind: string, agentId: string, detail: object): void;
+  agentName?(agentId: string): string;
+  moveClient?(fromCallId: string, toCallId: string): void;
+  flushEarly?(agentId: string): void;
+  notice?(agentId: string, text: string): void;
+  turnSent?(agentId: string, callId: string): boolean;
+  withdrawTurn?(agentId: string, callId: string): boolean;
+  handoverMaxMs?: number;
+  followTimeoutMs?: number;
+  claimTimeoutMs?: number;
+  openWaitMs?: number;
+  draftHoldMs?: number;
+  seatOf?(agentId: string): { look: string | null; task: SeatTask | null };
+  environment?: SeatPlace | null;
+  switchCall?(callId: string, to: SwitchTarget, note: string, ready: () => void): Promise<unknown>;
 };
 
 export type RunTimes = { runId: string; requestedAt: string; completedAt: string | null };
@@ -46,21 +69,25 @@ export type RunTimes = { runId: string; requestedAt: string; completedAt: string
 type Phase = "listening" | "thinking" | "speaking";
 type Kind = "greeting" | "reason" | "reply" | "filler" | "apology" | "notice";
 type Outcome = "done" | "cut" | "failed";
-type Part = { text: string; fixed: boolean };
 type Item = { id: number; kind: Kind; text: string; parts: Part[]; spoken: string[]; starts: number[]; line: number | null; cut: boolean; ends: number; key: string | null; request: Request };
 type Said = { line: number | null; language: string | null };
-type Turn = { at: number; heardAt: number; stt: "live" | "batch" | "typed"; sttMs: number; sendMs: number | null; run: RunTimes | null; replyAt: number | null; logged: boolean; spoke: boolean; runId: string | null; over: Turn | null; answered: "spoke" | "silent" | null; busy: boolean; queued: boolean; told: boolean };
+type Turn = { at: number; heardAt: number; stt: "live" | "batch" | "typed" | "transfer"; sttMs: number; sendMs: number | null; run: RunTimes | null; replyAt: number | null; logged: boolean; spoke: boolean; runId: string | null; over: Turn | null; answered: "spoke" | "silent" | null; busy: boolean; queued: boolean; told: boolean };
 type Source = Kind | "early" | "event";
-type Request = { kind: Kind; text: string; language: string | null; fixed: boolean; turn?: Turn; runId?: string | null; hangup?: boolean; key?: string | null; source?: Source; handedAt?: number; held?: boolean; returned?: boolean; rest?: Rest };
+type Request = { kind: Kind; text: string; language: string | null; fixed: boolean; turn?: Turn; runId?: string | null; hangup?: boolean; key?: string | null; source?: Source; handedAt?: number; held?: boolean; returned?: boolean; rest?: Rest; onFirstAudio?(item: number): void };
 type Rest = { of: Item; parts: Part[]; tries: number };
-type PartTimes = { chars: number; mime: string | null; requestedAt: number; firstAt: number | null; doneAt: number | null; audioMs: number; chunks: number };
 type Say = { started: number; firstSent: number | null; lastSent: number | null; audioMs: number; clientEnd: number | null; stalls: number; lateMs: number; buffered: number; rate: number; parts: PartTimes[] };
 type Heard = { heard: { text: string; language: string | null; turnProbability?: number } | null; error: Error | null; via?: "live" | "batch" };
-type Piece = { text: string; heardAt: number; heardTextAt: number; via: "live" | "batch" | "typed"; started: number; typed?: "all" | "end" };
-type Stream = { stt: LiveTranscription; timer: ReturnType<typeof setTimeout> };
+type Piece = { text: string; heardAt: number; heardTextAt: number; via: "live" | "batch" | "typed"; started: number; typed?: "all" | "end"; logged?: boolean; routed?: boolean; intro?: string[]; utteranceId?: string; first?: boolean; report?: boolean; version?: number };
+type Stream = { stt: LiveTranscription; version?: number; timer: ReturnType<typeof setTimeout> };
+type Moving = { next: Live | null; away: boolean; handedOver: boolean; note: string | null; cut: (() => void) | null };
 
 type Live = {
   view: CallView;
+  guest?: (output: Output) => void;
+  parked?: boolean;
+  staleRuns?: Set<string>;
+  received?: Set<string>;
+  hearingStream?: string;
   phase: Phase;
   seq: number;
   itemSeq: number;
@@ -97,7 +124,7 @@ type Live = {
   plays: number;
   heard: string[];
   talked: boolean;
-  aside: boolean;
+  noticeAside: boolean;
   told: Set<string>;
   late: { runId: string; key: string; text: string } | null;
   unsaid: string[];
@@ -106,14 +133,19 @@ type Live = {
   cutOff: Set<string>;
   stopped: boolean;
   short: Map<string, Promise<boolean>>;
+  hidden: boolean;
+  moving: Moving | null;
+  carried: number | null;
+  ending: AbortController;
+  switching: number | null;
+  aside: number | null;
+  relayed: { spoken: string[]; ends: number }[];
 };
 
 const LOOKAHEAD = 2;
 const KEEP_FINISHED = 20;
 const KEEP_ITEMS = 12;
 const KEEP_SAID = 20;
-const MS_PER_CHAR = 75;
-const MIN_PART_MS = 600;
 const ECHO_SLACK_MS = 4000;
 const PLAYING_SLACK_MS = 1500;
 const HEARING_MAX_MS = 65_000;
@@ -122,8 +154,6 @@ const HOLD_MAX_MS = 10_000;
 const DRAFT_MAX_MS = 30_000;
 const LATE_FRAMES_MS = 300;
 const HEARD_CHARS = 80;
-const TRAILING = new Set(["и", "а", "но", "или", "что", "чтобы", "чтоб", "по", "в", "во", "на", "с", "со", "к", "ко", "у", "о", "об", "для", "про", "за", "от", "до", "из", "ну", "вот", "это", "типа", "короче", "значит", "если", "когда", "потому", "как", "the", "and", "but", "or", "to", "of", "so", "because", "that", "with"]);
-const FILLER = /^(э+|э-э(-э)*|м+|мм+|эм+|ну+|вот+|вооот|uh+|um+|erm|hmm+)$/u;
 const MAX_STREAMS = 4;
 const STREAM_MAX_MS = 70_000;
 const LIVE_COMMIT_MS = 2_000;
@@ -139,7 +169,6 @@ const REST_TRIES = 3;
 export const NOTICE_PLAYS = 3;
 const NOTICE_RETRY_MS = 2000;
 const STALL_MS = 30;
-const MP3_KBPS = 128;
 const TOGETHER = "Answer his earlier words and these together, in one reply";
 const KEPT_TALKING = `(he kept talking before you answered: nothing you wrote for his earlier words was said aloud, nor will it be, even where it stands finished above. ${TOGETHER})`;
 const NOT_SAID = (texts: string[]) => `(he kept talking before your answer was said aloud, so it was not spoken, nor will it be: «${texts.join(" ")}». ${TOGETHER})`;
@@ -156,7 +185,6 @@ const CUT_MARK = TEXT.callCut;
 const WAIT_LINES = new Set((["ru", "en"] as const).flatMap((language) => [waitPhrase(language, true), waitPhrase(language, false)]));
 const GREETING: Record<string, string> = { ru: "Да, слушаю.", en: "Yes, I'm listening." };
 const APOLOGY: Record<string, string> = { ru: "Не расслышал, повтори, пожалуйста.", en: "Sorry, I didn't catch that. Please say it again." };
-const CYRILLIC_LANGUAGES = new Set(["ru", "uk", "be", "bg", "sr", "mk", "kk", "ky", "tg", "mn"]);
 
 export function noticeCallText(heard: string[], rang: boolean): string {
   const what = `The Claude login was lost, so you could not answer in this call${rang ? ", which Crew made in your name to tell him so" : ""}: Crew played him that news. The call is over.`;
@@ -164,83 +192,8 @@ export function noticeCallText(heard: string[], rang: boolean): string {
   return `${ownerHeader("call ended")}\n${what} ${said}`;
 }
 
-export function unfinished(text: string, turnProbability?: number): boolean {
-  if (typeof turnProbability === "number") {
-    if (turnProbability < 0.35) return true;
-    if (turnProbability >= 0.6) return false;
-  }
-  const trimmed = text.trim();
-  if (/(--|-|—|…|\.\.\.|,)$/u.test(trimmed)) return true;
-  if (/[.!?]$/u.test(trimmed)) return false;
-  const last = (trimmed.toLowerCase().replace(/ё/g, "е").match(/[\p{L}-]+/gu) ?? []).at(-1) ?? "";
-  if (FILLER.test(last) || TRAILING.has(last)) return true;
-  return /([аеиоуыэюяaeiou])\1{2,}$/u.test(last);
-}
-
-export function joinPieces(first: string, next: string): string {
-  return `${first.trim().replace(/(\s*(--|—|-|…|\.\.\.))+$/u, "")} ${next.trim()}`.trim();
-}
-
 export function callsOut(text: string): boolean {
   return CALLS_OUT.test(words(text).join(" "));
-}
-
-function cleanReply(text: string): { said: string; hangup: boolean } {
-  const { text: said, hangup } = stripControl(text);
-  return { said, hangup };
-}
-
-function copy(view: CallView): CallView {
-  return { ...view, transcript: view.transcript.map((line) => ({ ...line })) };
-}
-
-function speakable(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/\[([^\]]+)\]\((?:[^)]+)\)/g, "$1")
-    .replace(/https?:\/\/\S+/g, " ")
-    .replace(/^\s*(?:[-*+•]|\d+[.)])\s+/gm, "")
-    .replace(/^\s*#+\s*/gm, "")
-    .replace(/[*_`~]+/g, "")
-    .replace(/[ \t]+/g, " ")
-    .trim();
-}
-
-function speechLanguage(text: string, heard: string | null): string {
-  if (/\p{Script=Cyrillic}/u.test(text)) return /[іїєґІЇЄҐ]/u.test(text) ? "uk" : "ru";
-  const known = normalizeLanguage(heard);
-  if (known && !CYRILLIC_LANGUAGES.has(known)) return known;
-  return "en";
-}
-
-function phraseLanguage(language: string | null): "ru" | "en" {
-  return normalizeLanguage(language) === "en" ? "en" : "ru";
-}
-
-function textLanguage(text: string | null): "ru" | "en" {
-  if (!text || /\p{Script=Cyrillic}/u.test(text)) return "ru";
-  return /\p{Script=Latin}/u.test(text) ? "en" : "ru";
-}
-
-function meaningful(text: string): boolean {
-  const bare = text.replace(/\([^)]*\)|\[[^\]]*\]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
-  return bare.length > 1;
-}
-
-function words(text: string): string[] {
-  return text.toLowerCase().replace(/ё/g, "е").match(/[\p{L}\p{N}]+/gu) ?? [];
-}
-
-function commonLength(a: string[], b: string[]): number {
-  let previous = new Array<number>(b.length + 1).fill(0);
-  for (const left of a) {
-    const current = new Array<number>(b.length + 1).fill(0);
-    for (let index = 1; index <= b.length; index += 1) {
-      current[index] = left === b[index - 1] ? previous[index - 1]! + 1 : Math.max(previous[index]!, current[index - 1]!);
-    }
-    previous = current;
-  }
-  return previous[b.length]!;
 }
 
 const NOTHING_MORE: Heard = { heard: { text: "", language: null }, error: null, via: "live" };
@@ -257,37 +210,32 @@ function lastWords(text: string): string {
   return text.length <= HEARD_CHARS ? text : `…${text.slice(-HEARD_CHARS).replace(/^\S*\s+/u, "")}`;
 }
 
-function plan(text: string): Part[] {
-  return splitSentences(speakable(text)).map((sentence) => ({ text: sentence, fixed: false }));
-}
+export const TRANSFERRED = "transferred this live call to you: he hears you now, not them.";
+const SPEAK_FIRST = "Speak first: one short sentence that you are with him, then answer what he asked or ask the one thing you need.";
+const HAND_ON = "(To hand the call on or back: crew transfer <agent> | crew transfer back.)";
+const TURN_POLL_MS = 250;
+const NOT_IN_CALL = "You are not in a live call: crew transfer moves a live call.";
+const CONNECTING = "The call is still being connected to you: run crew transfer again in a few seconds.";
+const ALREADY_MOVING = "This call is already being transferred.";
+const HOLDS_CALL = "You already hold this call.";
+const IN_A_CALL = (name: string) => `${name} is already in a call.`;
+const TAKING = (name: string) => `${name} is taking a transferred call: try again in a moment.`;
+const NOT_TAKEN = (name: string) => `Could not reach ${name}: it did not take the call in time.`;
+const NEVER_REACHED = (from: string) => `The call ${from} transferred to you never reached you: his app did not follow. Reply (silent).`;
+const ENDED_DURING = (from: string) => `He ended the call while ${from} was transferring it to you. Reply (silent).`;
+const NOT_FOLLOWED = (from: string) => `His app did not follow the transfer from ${from}, so the call ended. `;
+const UNCLAIMED_NOTICE = (from: string) => `${from} transferred a call here, but the app did not follow it.`;
+const UNFOLLOWED_NOTICE = (from: string, name: string) => `${from} transferred a call here, but the app did not follow it: call ${name} to go on.`;
+export const SWITCHED_NOTE = "He switched to you himself.";
+const HE_SWITCHED = (to: string, said: string | null = null) => [`[Crew · he switched to ${to}]`, `He moved the call to ${to} himself: he no longer hears you, and nothing more you write in this call is spoken.`, ...(said ? [said] : []), "Write what matters from this call into memory, then reply (silent)."].join("\n");
+const NO_SWITCH = "calls cannot be transferred here";
 
-export function estimateMs(text: string, rate = 1): number {
-  return Math.max(MIN_PART_MS, text.length * MS_PER_CHAR) / rate;
-}
-
-function chunkMs(chunk: SpeechChunk): number {
-  return chunk.mime === WAV_MIME ? wavMs(chunk.bytes) : (chunk.bytes.length * 8) / MP3_KBPS;
-}
-
-async function* timed(source: AsyncIterable<SpeechChunk>, times: PartTimes): AsyncGenerator<SpeechChunk> {
-  try {
-    for await (const chunk of source) {
-      times.firstAt ??= Date.now();
-      times.mime ??= chunk.mime;
-      times.chunks += 1;
-      times.audioMs += chunkMs(chunk);
-      yield chunk;
-    }
-  } finally {
-    times.doneAt = Date.now();
-  }
-}
-
-function rounded(value: number): number | null {
-  return Number.isFinite(value) ? Math.round(value) : null;
+function copy(view: CallView): CallView {
+  return { ...view, ...(view.floor ? { floor: structuredClone(view.floor) } : {}), transcript: view.transcript.map((line) => ({ ...line })), ...(view.from ? { from: { ...view.from } } : {}), ...(view.to ? { to: { ...view.to } } : {}), ...(view.room ? { room: view.room.map(copySeat) } : {}) };
 }
 
 export class CallManager {
+  meeting?: Meetings;
   private readonly deps: CallDeps;
   private readonly calls = new Map<string, Live>();
   private readonly banners = new Set<string>();
@@ -297,6 +245,11 @@ export class CallManager {
   private readonly idleTimeoutMs: number;
   private readonly pendingTimeoutMs: number;
   private readonly holdMaxMs: number;
+  private readonly handoverMaxMs: number;
+  private readonly followTimeoutMs: number;
+  private readonly claimTimeoutMs: number;
+  private readonly openWaitMs: number;
+  private readonly draftHoldMs: number;
 
   constructor(deps: CallDeps) {
     this.deps = deps;
@@ -306,10 +259,130 @@ export class CallManager {
     this.idleTimeoutMs = deps.idleTimeoutMs ?? 15 * 60_000;
     this.pendingTimeoutMs = deps.pendingTimeoutMs ?? 3 * 60_000;
     this.holdMaxMs = deps.holdMaxMs ?? HOLD_MAX_MS;
+    this.handoverMaxMs = deps.handoverMaxMs ?? 12_000;
+    this.followTimeoutMs = deps.followTimeoutMs ?? 8_000;
+    this.claimTimeoutMs = deps.claimTimeoutMs ?? 30_000;
+    this.openWaitMs = deps.openWaitMs ?? 20_000;
+    this.draftHoldMs = deps.draftHoldMs ?? DRAFT_HOLD_MS;
+  }
+
+  private tag(live: Live, utteranceId?: string) {
+    const floor = live.view.floor;
+    return floor ? { speaker: copySeat(floor.activeSpeaker), floorVersion: floor.floorVersion, ...(utteranceId ? { utteranceId } : {}) } : {};
+  }
+
+  reserve(agentId: string, version: number, output: (message: Output) => void): string {
+    this.assertFree(agentId);
+    const live = this.create(agentId, "in", "active", null);
+    live.bound = true;
+    live.guest = output;
+    const seat = this.seat(agentId);
+    live.view.floor = { roomId: live.view.id, activeSpeaker: seat, pendingSpeaker: null, floorVersion: version, revision: 1, participants: [seat] };
+    return live.view.id;
+  }
+
+  dismiss(callId: string): void {
+    const live = this.calls.get(callId);
+    if (!live?.guest) return;
+    this.remove(live);
+  }
+
+  updateFloor(callId: string, floor: MeetingFloor): void {
+    const live = this.calls.get(callId);
+    if (!live || live.view.status !== "active") throw new UserError(NOT_IN_CALL, 409);
+    const change = live.view.floor && live.view.floor.floorVersion !== floor.floorVersion;
+    const candidate = { ...live.view, floor: structuredClone(floor), room: floor.participants.map(copySeat) };
+    this.deps.saveCall(copy(candidate));
+    live.view = candidate;
+    if (change) {
+      this.cutSpeech(live);
+      this.clearTimer(live, "hangup");
+      this.clearTimer(live, "pending");
+      this.clearTimer(live, "filler");
+      live.staleRuns ??= new Set();
+      for (const turn of live.pending) if (turn.runId) live.staleRuns.add(turn.runId);
+      for (const item of live.items) if (item.spoken.length) live.relayed.push({ spoken: item.spoken, ends: item.ends });
+      live.relayed = live.relayed.slice(-KEEP_ITEMS);
+      live.items = [];
+      live.said.clear();
+      live.wait = live.called = live.late = live.cutItem = null;
+      live.unsaid = [];
+      live.stopped = false;
+      for (const request of live.saying) request.returned = true;
+      live.held = [];
+      live.stale = [];
+      live.pending = [];
+      live.justCalled = live.interrupted = false;
+      live.phase = "listening";
+      live.parked = floor.activeSpeaker.agentId !== live.view.agentId || !!floor.activeSpeaker.environment;
+      if (this.takeDraft(live)) {
+        this.floorError(callId, "The speaker changed during a pause. Please repeat your request.");
+      }
+    }
+  }
+
+  hearingNow(id: string): boolean {
+    return this.calls.get(id)?.hearing === true;
+  }
+
+  quietInput(callId: string, stream?: string): void {
+    const live = this.calls.get(callId);
+    if (!live) return;
+    if (stream) this.dropStream(live, stream);
+    if (stream && live.hearingStream && live.hearingStream !== stream) return;
+    if (live.hearing || live.held.length) this.release(live);
+  }
+
+  floorError(id: string, message: string): void {
+    const live = this.calls.get(id);
+    if (!live || live.view.status !== "active") return;
+    this.event("floor-error", live.view.agentId, { callId: id, message });
+    this.deliver(live, { kind: "apology", language: live.language, text: message, fixed: false });
+  }
+
+  async address(id: string, input: Extract<GuestRequest, { type: "words" }>, intro?: string[]): Promise<void> {
+    const live = this.calls.get(id);
+    if (!live || live.parked || live.view.status !== "active") throw new UserError(NOT_IN_CALL, 409);
+    const now = Date.now();
+    live.language = input.language;
+    this.touch(live);
+    if (!input.first) {
+      this.clearTimer(live, "hearing");
+      live.hearing = false;
+    }
+    await this.deliverWords(live, { routed: true, intro, utteranceId: input.id, first: input.first, report: input.report, text: input.text, logged: !input.text, heardAt: now, heardTextAt: now, started: now, via: "batch" });
+  }
+
+  relay(id: string, output: Output, index: Map<number, number>): void {
+    const live = this.calls.get(id);
+    if (!live?.parked || live.view.status !== "active") return;
+    const tag = this.tag(live);
+    if (output.type === "audio") {
+      if (output.words) {
+        const ends = Math.max(Date.now(), live.playbackEnd) + estimateMs(output.words, this.rate());
+        live.playbackEnd = ends;
+        live.relayed.push({ spoken: [output.words], ends });
+        if (live.relayed.length > KEEP_ITEMS) live.relayed.shift();
+      }
+      this.deps.sendAudio(id, { t: "call.audio", callId: id, seq: ++live.seq, mime: output.mime, item: output.item, kind: output.kind, ...tag }, Buffer.from(output.data, "base64"));
+    } else if (output.type === "line") {
+      const row = index.get(output.index) ?? live.view.transcript.length;
+      index.set(output.index, row);
+      live.view.transcript[row] = { ...output.line, ...tag };
+      this.save(live);
+    } else if (output.type === "phase") this.deps.broadcast({ t: "call.phase", callId: id, phase: output.phase });
+    else if (output.type === "stop") this.deps.broadcast({ t: "call.stopAudio", callId: id });
+    else if (output.type === "error") this.floorError(id, output.message);
   }
 
   start(agentId: string): CallView {
-    const existing = this.liveFor(agentId);
+    let existing = this.liveFor(agentId);
+    if (existing?.guest) throw new UserError(IN_A_CALL(this.nameOf(agentId)), 409);
+    if (existing?.hidden) {
+      if (!existing.view.from?.environment) throw new UserError(TAKING(this.nameOf(agentId)), 409);
+      this.drop(existing, "replaced");
+      existing = null;
+    }
     if (existing?.view.status === "active") {
       this.touch(existing);
       return copy(existing.view);
@@ -336,7 +409,7 @@ export class CallManager {
     const language = textLanguage(this.lastAgentText(agentId));
     live.tongue = language;
     const greet = () => {
-      if (live.view.status !== "active" || live.items.some((item) => item.kind === "reply")) return;
+      if (live.parked || (live.view.floor?.floorVersion ?? 0) > 1 || live.view.status !== "active" || live.items.some((item) => item.kind === "reply")) return;
       this.deliver(live, { kind: "greeting", text: GREETING[language]!, language, fixed: true });
     };
     const prepare = this.deps.prepareCall;
@@ -353,7 +426,22 @@ export class CallManager {
   ring(agentId: string, reason: string): CallView {
     const existing = this.liveFor(agentId);
     if (existing?.view.status === "ringing") return copy(existing.view);
+    if (this.meeting?.ready(agentId)) {
+      if (existing) return copy(existing.view);
+      const quiet = this.create(agentId, "out", "ringing", reason);
+      this.finish(quiet, "ended");
+      this.prune();
+      return copy(quiet.view);
+    }
+    if (existing && (existing.moving || existing.switching !== null || existing.aside !== null)) {
+      this.postReason(existing, reason);
+      return copy(existing.view);
+    }
     if (existing?.view.status === "active") {
+      if (existing.hidden) {
+        this.deliver(existing, { kind: "reason", text: reason, language: existing.language, fixed: false });
+        return copy(existing.view);
+      }
       if (existing.bound) {
         this.say(existing, { kind: "reason", text: reason, language: existing.language, fixed: false }).catch((error: Error) => this.fail(existing, "speak the reason", error));
         return copy(existing.view);
@@ -369,11 +457,12 @@ export class CallManager {
 
   announce(agentId: string, notice: Announcement): CallView | null {
     const lives = [...this.calls.values()];
-    const active = lives.find((live) => live.view.status === "active" && live.bound);
+    const active = lives.find((live) => live.view.status === "active" && live.bound && !live.parked);
+    if (!active && lives.some((live) => live.view.status === "active" && live.parked)) return null;
     if (active?.notice || lives.some((live) => live.view.status === "ringing")) return null;
     if (active) {
       if (this.noticeFor(active.view.agentId)) {
-        const lines = active.view.transcript;
+        const lines = active.view.transcript.filter((line) => line.floorVersion === active.view.floor?.floorVersion);
         const answered = lines.findLastIndex((line) => line.who === "agent" && !WAIT_LINES.has(line.text));
         active.heard = lines.slice(answered + 1).filter((line) => line.who === "andrei").map((line) => line.text);
         active.talked = true;
@@ -381,7 +470,7 @@ export class CallManager {
         this.save(active);
         this.playNotice(active);
       } else {
-        active.aside = true;
+        active.noticeAside = true;
         this.deliver(active, { kind: "notice", text: notice.text, language: notice.language, fixed: true });
       }
       return copy(active.view);
@@ -439,7 +528,7 @@ export class CallManager {
   }
 
   async accept(callId: string): Promise<void> {
-    const live = this.calls.get(callId);
+    const live = this.route(callId);
     if (!live) return;
     if (live.view.status === "active") {
       this.touch(live);
@@ -469,55 +558,77 @@ export class CallManager {
   }
 
   end(callId: string, byAgent = false): void {
-    const live = this.calls.get(callId);
+    const live = this.route(callId);
     if (!live) return;
     if (live.view.status === "ringing") {
-      this.decline(callId);
+      this.decline(live.view.id);
       return;
     }
-    if (live.view.status !== "active") return;
+    if (live.view.status !== "active" || live.hidden) return;
+    this.close(live, byAgent ? "You ended the call after your goodbye. " : "", byAgent);
+  }
+
+  private close(live: Live, why: string, byAgent = false): void {
     const draft = this.takeDraft(live)?.text ?? null;
-    if (draft) live.view.transcript.push({ who: "andrei", text: draft, at: this.stamp() });
+    const lastWords = live.view.floor ? null : [live.moving?.next || live.moving?.away ? null : this.asideWords(live), draft].filter(Boolean).join(" ");
+    if (draft && !live.view.floor) live.view.transcript.push({ who: "andrei", text: draft, at: this.stamp() });
+    if (live.guest) {
+      live.guest({ type: "left" });
+      this.dismiss(live.view.id);
+      return;
+    }
+    this.meeting?.end(live.view.id);
     const unheard = !byAgent && (live.wait !== null || live.held.some((request) => request.kind === "reply" && request.turn && !request.rest));
     this.finish(live, "ended");
-    this.deps.broadcast({ t: "call.stopAudio", callId });
+    this.deps.broadcast({ t: "call.stopAudio", callId: live.view.id });
     this.save(live);
     if (live.notice) {
       if (draft) live.heard.push(draft);
       if (live.talked || live.heard.length > 0) this.tell(live, noticeCallText(live.heard, live.view.direction === "out" && !live.talked));
-    } else this.tell(live, `${ownerHeader("call ended")}\n${draft ? `His last words before the call ended, unanswered: «${draft}»\n` : ""}${unheard ? "He hung up before any answer to his last words was said aloud. " : ""}${byAgent ? "You ended the call after your goodbye. " : ""}The call is over. ${CREW_MESSAGES.afterCall}`);
+    } else this.tell(live, `${ownerHeader("call ended")}\n${lastWords ? `His last words before the call ended, unanswered: «${lastWords}»\n` : ""}${unheard ? "He hung up before any answer to his last words was said aloud. " : ""}${why}The call is over. ${CREW_MESSAGES.afterCall}`);
+    const next = live.moving?.next ?? null;
+    live.moving = null;
+    if (next) this.drop(next, "ended");
     this.prune();
   }
 
-  hearing(callId: string): void {
-    const live = this.calls.get(callId);
+  hearing(callId: string, stream?: string): void {
+    const live = this.route(callId);
     if (!live || live.view.status !== "active") return;
     if (live.phase === "speaking") {
-      this.bargeIn(callId, "hearing");
+      this.bargeIn(live.view.id, "hearing", stream);
       return;
     }
+    this.meeting?.signal(live.view.id, "hear");
     this.noteSpeech(live, "hearing");
     this.touch(live);
+    this.listen(live, stream);
+    if (live.phase === "thinking") this.setPhase(live, "listening");
+    this.markNext(live);
+  }
+
+  private listen(live: Live, stream?: string): void {
+    live.hearingStream = stream;
     live.speechEpoch += 1;
     live.hearing = true;
     this.clearTimer(live, "hangup");
     this.clearTimer(live, "draft");
     this.clearTimer(live, "gone");
-    this.setTimer(live, "hearing", HEARING_MAX_MS, () => this.release(live));
-    if (live.phase === "thinking") this.setPhase(live, "listening");
+    this.setTimer(live, "hearing", live.view.floor && !live.guest && stream ? 3000 : HEARING_MAX_MS, () => this.release(live));
   }
 
   quiet(agentId: string): boolean {
     const live = this.liveFor(agentId);
-    if (!live || live.view.status !== "active" || !live.bound) return false;
+    if (!live || live.parked || live.view.status !== "active" || !live.bound || live.hidden || live.moving || live.switching !== null || live.aside !== null) return false;
     const now = Date.now();
     return !live.hearing && live.draft === null && live.phase === "listening" && this.pendingCount(live) === 0 && live.held.length === 0 && live.playbackEnd + QUIET_MS <= now && live.quietSince + QUIET_MS <= now;
   }
 
   agentInterim(callId: string, text: string, runId: string | null = null, key: string | null = null): void {
     const live = this.calls.get(callId);
-    if (!live || live.view.status !== "active") return;
+    if (!live || live.parked || live.view.status !== "active" || live.moving?.handedOver) return;
     const { said, hangup } = cleanReply(text);
+    if (runId && live.staleRuns?.has(runId)) return;
     if (isSilent(said)) {
       if (hangup && !said) this.hangUpAfterSpeech(live);
       return;
@@ -529,7 +640,8 @@ export class CallManager {
 
   agentSays(callId: string, text: string, key: string | null = null, runId: string | null = null): void {
     const live = this.calls.get(callId);
-    if (!live || live.view.status !== "active") return;
+    if (!live || live.parked || live.view.status !== "active" || live.moving?.handedOver) return;
+    if (runId && live.staleRuns?.has(runId)) return;
     const { said, hangup } = cleanReply(text);
     if (isSilent(said)) {
       if (hangup && !said) this.hangUpAfterSpeech(live);
@@ -563,6 +675,23 @@ export class CallManager {
     return true;
   }
 
+  presentStep(callId: string, text: string): Promise<number | null> {
+    const live = this.calls.get(callId);
+    if (!live || live.parked || live.hearing || live.hidden || live.switching !== null || live.view.status !== "active") throw new UserError("Wait for the speaker to finish.", 409);
+    const { said } = cleanReply(text);
+    if (isSilent(said)) throw new UserError("Speak a short sentence.");
+    live.wait = null;
+    this.clearTimer(live, "filler");
+    const generation = live.generation;
+    return new Promise((resolve, reject) => {
+      const request: Request = { kind: "reply", text: said, language: live.language, fixed: false, source: "event", onFirstAudio: resolve };
+      this.say(live, request).then(() => {
+        if (live.generation !== generation) reject(new UserError("Presentation interrupted.", 409));
+        else resolve(null);
+      }, reject);
+    });
+  }
+
   private deliver(live: Live, request: Request): void {
     request.handedAt ??= Date.now();
     if (request.kind === "reply") {
@@ -570,8 +699,9 @@ export class CallManager {
       this.clearTimer(live, "filler");
       if (live.called) live.called.answered = true;
     }
-    if (live.hearing || (live.draft && request.kind === "reply")) {
-      request.held = true;
+    const hold = live.hearing || (live.draft && request.kind === "reply");
+    if (hold || live.hidden || live.switching !== null) {
+      if (hold) request.held = true;
       live.held.push(request);
       return;
     }
@@ -627,6 +757,7 @@ export class CallManager {
     const host = into === null ? undefined : live.pending.find((other) => other !== turn && other.runId === into);
     if (host) host.busy ||= turn.busy;
     if (into !== null && !host && !live.ended.has(into)) {
+      live.staleRuns?.delete(into);
       turn.runId = into;
       this.undoReplace(live, turn, (earlier) => earlier.runId !== null);
       return;
@@ -638,8 +769,9 @@ export class CallManager {
     if (this.pendingCount(live) === 0 && live.phase === "thinking") this.setPhase(live, "listening");
   }
 
-  agentTook(callId: string, runId: string, resentFrom: string | null, busy: boolean): void {
+  agentTook(callId: string, runId: string, resentFrom: string | null, busy: boolean, version?: number): void {
     const live = this.calls.get(callId);
+    if (version !== undefined && version !== live?.view.floor?.floorVersion) return;
     const turn = live?.pending.find((entry) => (resentFrom === null ? entry.queued && entry.runId === null : entry.runId === resentFrom));
     if (!live || !turn) return;
     turn.queued = false;
@@ -668,6 +800,7 @@ export class CallManager {
   }
 
   private release(live: Live): void {
+    this.meeting?.signal(live.view.id, "quiet");
     this.clearTimer(live, "hearing");
     this.clearTimer(live, "gone");
     live.hearing = false;
@@ -677,7 +810,7 @@ export class CallManager {
       this.flushDraft(live);
       return;
     }
-    const held = live.held.splice(0);
+    const held = live.hidden || live.switching !== null ? [] : live.held.splice(0);
     if (held.length === 0 && live.phase === "listening" && this.pendingCount(live) > 0) this.setPhase(live, "thinking");
     else this.armWait(live);
     for (const request of held) this.say(live, request).catch((error: Error) => this.fail(live, "speak the reply", error));
@@ -709,6 +842,11 @@ export class CallManager {
   }
 
   private finishStream(live: Live, streamId: string, stream: Stream, epoch: number): void {
+    if (live.view.floor && live.view.floor.floorVersion !== stream.version) {
+      this.dropStream(live, streamId);
+      if (live.speechEpoch === epoch) this.release(live);
+      return;
+    }
     this.noteSpeech(live, "cut-short");
     clearTimeout(stream.timer);
     live.streams.delete(streamId);
@@ -721,12 +859,12 @@ export class CallManager {
       },
     );
     live.short.set(streamId, transcribed.then(({ heard }) => heard !== null && meaningful(heard.text)));
-    const step = live.inbound.then(() => this.receive(live, transcribed, heardAt, epoch, true));
+    const step = live.inbound.then(() => this.receive(live, transcribed, heardAt, epoch, null, stream.version, true));
     live.inbound = step.catch((error: Error) => this.fail(live, "handle a cut-short phrase", error));
   }
 
   muted(callId: string): void {
-    const live = this.calls.get(callId);
+    const live = this.route(callId, true);
     if (!live || live.view.status !== "active") return;
     const epoch = live.speechEpoch;
     const step = live.inbound.then(() => {
@@ -737,14 +875,19 @@ export class CallManager {
     live.inbound = step.catch((error: Error) => this.fail(live, "end his phrase", error));
   }
 
-  streamAudio(callId: string, streamId: string, pcm: Buffer): void {
-    const live = this.calls.get(callId);
-    if (!live || live.view.status !== "active" || !streamId) return;
-    if (!live.hearing && live.goneStream === streamId) this.hearing(callId);
+  streamAudio(callId: string, streamId: string, pcm: Buffer, version?: number): void {
+    const live = this.route(callId, true);
+    if (!live || live.view.status !== "active" || !streamId || live.received?.has(streamId)) return;
+    if (live.view.floor && version !== undefined && version !== live.view.floor.floorVersion && version !== live.view.floor.pendingVersion) return;
+    if (!live.hearing && live.goneStream === streamId) this.hearing(callId, streamId);
     const before = live.stream !== null && live.stream !== streamId ? live.streams.get(live.stream) : undefined;
     if (before) this.finishStream(live, live.stream!, before, live.speechEpoch - 1);
     live.stream = streamId;
     if (live.hearing) this.setTimer(live, "gone", SPEECH_GONE_MS, () => this.speechGone(live));
+    if (live.view.floor && live.hearing && (!live.hearingStream || live.hearingStream === streamId)) {
+      live.hearingStream = streamId;
+      this.setTimer(live, "hearing", 3000, () => this.release(live));
+    }
     let stream = live.streams.get(streamId);
     if (!stream) {
       if (live.streams.size >= MAX_STREAMS) return;
@@ -757,7 +900,7 @@ export class CallManager {
       if (!opened) return;
       const timer = setTimeout(() => this.dropStream(live, streamId), STREAM_MAX_MS);
       timer.unref?.();
-      stream = { stt: opened, timer };
+      stream = { stt: opened, timer, version };
       live.streams.set(streamId, stream);
     }
     stream.stt.push(pcm);
@@ -799,9 +942,15 @@ export class CallManager {
   }
 
   utterance(callId: string, audio: Buffer, mime: string, streamId: string | null = null, sound: PhraseSound | null = null): Promise<void> {
-    const live = this.calls.get(callId);
+    const live = this.route(callId, true);
     if (!live || live.view.status !== "active") return Promise.resolve();
     this.touch(live);
+    if (live.view.floor && streamId) {
+      const received = live.received ??= new Set();
+      if (received.has(streamId)) return Promise.resolve();
+      received.add(streamId);
+      if (live.hearing && live.hearingStream === streamId) this.setTimer(live, "hearing", HEARING_MAX_MS, () => this.release(live));
+    }
     this.clearTimer(live, "gone");
     live.stream = null;
     live.goneStream = null;
@@ -809,46 +958,53 @@ export class CallManager {
     const transcribed = this.hear(live, audio, mime, streamId);
     const heardAt = Date.now();
     const epoch = live.speechEpoch;
-    const step = live.inbound.then(() => this.receive(live, transcribed, heardAt, epoch, false, sound));
+    const version = live.view.floor?.floorVersion;
+    const step = live.inbound.then(() => this.receive(live, transcribed, heardAt, epoch, streamId, version, false, sound));
     live.inbound = step.catch((error: Error) => this.fail(live, "handle an utterance", error));
     return step;
   }
 
   typed(callId: string, text: string): Promise<void> {
-    const live = this.calls.get(callId);
+    const live = this.route(callId, true);
     const clean = (text ?? "").trim();
     if (!live || live.view.status !== "active" || !clean) return Promise.resolve();
     this.touch(live);
     const heardAt = Date.now();
-    const step = live.inbound.then(() => this.receiveTyped(live, clean, heardAt));
+    const version = live.view.floor?.floorVersion;
+    const step = live.inbound.then(() => this.receiveTyped(live, clean, heardAt, version));
     live.inbound = step.catch((error: Error) => this.fail(live, "send his typed words", error));
     return step;
   }
 
-  private async receiveTyped(live: Live, text: string, heardAt: number): Promise<void> {
-    if (live.view.status !== "active") return;
+  private async receiveTyped(live: Live, text: string, heardAt: number, version?: number): Promise<void> {
+    if (live.view.floor && live.view.floor.floorVersion !== version) return this.floorError(live.view.id, "The speaker changed. Please address your message again.");
+    if (live.view.status !== "active") return this.lateWords(live, { text, heardAt, heardTextAt: Date.now(), via: "typed", started: heardAt, typed: "all" });
     this.clearTimer(live, "hearing");
     this.clearTimer(live, "hangup");
     live.hearing = false;
     live.quietSince = Date.now();
-    const draft = this.takeDraft(live);
+    const pending = this.takeDraft(live);
+    const draft = pending && !this.meeting?.addressed(live.view.id, text) ? pending : null;
     const piece: Piece = draft
       ? { text: joinPieces(draft.text, text), heardAt: draft.heardAt, heardTextAt: Date.now(), via: draft.via, started: draft.started, typed: "end" }
       : { text, heardAt, heardTextAt: Date.now(), via: "typed", started: Date.now(), typed: "all" };
-    await this.deliverWords(live, piece);
+    await this.deliverWords(live, { ...piece, version });
   }
 
-  bargeIn(callId: string, via: "bargein" | "hearing" = "bargein"): void {
-    const live = this.calls.get(callId);
+  bargeIn(callId: string, via: "bargein" | "hearing" = "bargein", stream?: string): void {
+    const live = this.route(callId);
     if (!live || live.view.status !== "active") return;
+    this.meeting?.signal(live.view.id, "cut");
     this.noteSpeech(live, via === "hearing" ? "hearing-while-speaking" : "bargein");
     this.touch(live);
-    live.speechEpoch += 1;
-    live.hearing = true;
-    this.clearTimer(live, "hangup");
-    this.clearTimer(live, "draft");
-    this.clearTimer(live, "gone");
-    this.setTimer(live, "hearing", HEARING_MAX_MS, () => this.release(live));
+    this.listen(live, stream);
+    this.cutSpeech(live, via);
+    this.setPhase(live, "listening");
+    this.markNext(live);
+    live.moving?.cut?.();
+  }
+
+  private cutSpeech(live: Live, via: "bargein" | "hearing" | "switch" = "switch"): void {
     const now = Date.now();
     const unheard = this.unheardItems(live, now);
     const heardOut = via === "hearing" ? unheard.filter((item) => item.ends <= now) : [];
@@ -856,12 +1012,14 @@ export class CallManager {
     live.abort?.abort();
     live.playbackEnd = now;
     for (const item of live.items) item.ends = Math.min(item.ends, now);
+    for (const item of live.relayed) item.ends = Math.min(item.ends, now);
     let changed = false;
     const rests: Request[] = [];
-    const back = live.saying.filter((request) => isAnswer(request) && !request.returned && !live.items.some((item) => item.request === request && item.spoken.length > 0));
+    const switching = via === "switch";
+    const back = switching ? [] : live.saying.filter((request) => isAnswer(request) && !request.returned && !live.items.some((item) => item.request === request && item.spoken.length > 0));
     for (const item of unheard) {
       if (!isAnswer(item) || item.cut) continue;
-      const played = item.starts.filter((start) => start <= now).length;
+      const played = switching ? item.starts.length : item.starts.filter((start) => start <= now).length;
       item.spoken.length = played;
       item.starts.length = played;
       if (played === 0) {
@@ -874,7 +1032,7 @@ export class CallManager {
       item.cut = true;
       live.cutItem = item;
       live.interrupted = true;
-      const rest = heardOut.includes(item) ? null : this.restFrom(item, played - 1);
+      const rest = switching || heardOut.includes(item) ? null : this.restFrom(item, played - 1);
       if (rest) rests.push(rest);
       if (this.markCut(live, item)) changed = true;
     }
@@ -886,8 +1044,8 @@ export class CallManager {
     }
     live.held.unshift(...[...rests, ...back].map((request) => ({ ...request, returned: false, held: true })).sort((a, b) => a.handedAt! - b.handedAt!));
     if (changed) this.save(live);
-    this.deps.broadcast({ t: "call.stopAudio", callId });
-    this.setPhase(live, "listening");
+    if (live.guest) live.guest({ type: "stop" });
+    else if (!live.hidden) this.deps.broadcast({ t: "call.stopAudio", callId: live.view.id });
   }
 
   private restFrom(item: Item, index: number): Request | null {
@@ -921,7 +1079,8 @@ export class CallManager {
 
   async agentReply(callId: string, text: string, run: RunTimes | null = null, key: string | null = null): Promise<void> {
     const live = this.calls.get(callId);
-    if (!live || live.view.status !== "active") return;
+    if (!live || live.parked || live.view.status !== "active" || live.moving?.handedOver) return;
+    if (run?.runId && live.staleRuns?.has(run.runId)) return;
     if (run) live.ended.add(run.runId);
     const reply = cleanReply(text);
     const { hangup } = reply;
@@ -969,7 +1128,10 @@ export class CallManager {
     if (!called || called.answered || live.view.status !== "active") return false;
     live.called = null;
     const now = Date.now();
-    const step = live.inbound.then(() => this.sendWords(live, { text: called.texts.join(" "), heardAt: now, heardTextAt: now, via: "batch", started: now }));
+    const version = live.view.floor?.floorVersion;
+    const step = live.inbound.then(() => {
+      if (live.view.floor?.floorVersion === version) return this.sendWords(live, { text: called.texts.join(" "), heardAt: now, heardTextAt: now, via: "batch", started: now });
+    });
     live.inbound = step.catch((error: Error) => this.fail(live, "send his words", error));
     return true;
   }
@@ -995,24 +1157,506 @@ export class CallManager {
     return live ? copy(live.view) : null;
   }
 
-  clientBound(callId: string, moved = false): void {
+  floorVersion(callId: string): number | undefined {
     const live = this.calls.get(callId);
+    return live?.view.status === "active" ? live.view.floor?.floorVersion : undefined;
+  }
+
+  follow(callId: string): CallView | null {
+    const live = this.route(callId);
+    return live ? copy(live.view) : null;
+  }
+
+  assertMovable(callId: string): void {
+    this.movable(callId);
+  }
+
+  endSignal(callId: string): AbortSignal | null {
+    const live = this.calls.get(callId);
+    return live?.view.status === "active" ? live.ending.signal : null;
+  }
+
+  handoffRoom(callId: string): RoomSeat[] {
+    const room = this.calls.get(callId)?.view.room;
+    return room ? sentRoom(room, this.deps.environment ?? null) : [];
+  }
+
+  waitingSince(agentId: string): number | null {
+    const live = this.liveFor(agentId);
+    if (!live || live.view.status !== "active" || this.pendingCount(live) === 0) return null;
+    return live.pending.at(-1)!.at;
+  }
+
+  speechLanguage(callId: string): string | null {
+    return this.calls.get(callId)?.language ?? null;
+  }
+
+  clientBound(callId: string, moved = false): void {
+    const live = this.route(callId);
     if (!live) return;
     if (moved) live.stream = null;
     live.bound = true;
     this.clearTimer(live, "orphan");
+    this.clearTimer(live, "follow");
     if (live.view.status === "active") this.touch(live);
   }
 
   clientGone(callId: string): void {
-    const live = this.calls.get(callId);
+    const live = this.route(callId);
     if (!live) return;
     live.bound = false;
     live.stream = null;
-    if (live.view.status !== "active") return;
+    if (live.view.status !== "active" || live.hidden) return;
     this.setTimer(live, "orphan", this.orphanTimeoutMs, () => {
-      if (!live.bound) this.end(callId);
+      if (!live.bound) this.end(live.view.id);
     });
+  }
+
+  async open(agentId: string, arrival: Arrival): Promise<CallView> {
+    const name = this.nameOf(agentId);
+    if (this.liveFor(agentId)) throw new UserError(IN_A_CALL(name), 409);
+    const live = this.create(agentId, "in", "active", null);
+    live.hidden = true;
+    live.view.from = { ...arrival.from, note: arrival.note };
+    live.view.firstAt = arrival.firstAt || live.view.startedAt;
+    live.view.room = seatRoom(arrival.room ?? [], this.seat(agentId), arrival.from, this.clockMs(), this.deps.environment ?? null);
+    live.language = arrival.language;
+    live.phase = "thinking";
+    const at = Date.now();
+    const turn: Turn = { at, heardAt: at, stt: "transfer", sttMs: 0, sendMs: null, run: null, replyAt: null, logged: false, spoke: false, runId: null, over: null, answered: null, busy: false, queued: false, told: false };
+    live.pending.push(turn);
+    this.schedulePending(live);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), this.openWaitMs);
+    });
+    let taken: boolean;
+    try {
+      taken = await Promise.race([this.sendTurn(live, turn, this.arrivalText(live.view.from, arrival)), late]);
+    } catch (error) {
+      if (this.calls.get(live.view.id) === live) this.remove(live);
+      throw new UserError(`Could not reach ${name}: ${errorText(error).replace(/\.+$/, "")}.`, 502);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (this.calls.get(live.view.id) !== live || live.view.status !== "active") throw new UserError(IN_A_CALL(name), 409);
+    if (!taken) {
+      this.drop(live, "not taken");
+      throw new UserError(NOT_TAKEN(name), 502);
+    }
+    if (live.view.from.environment) this.setTimer(live, "claim", Math.max(0, at + this.claimTimeoutMs + this.handoverMaxMs - Date.now()), () => this.drop(live, "unclaimed"));
+    return copy(live.view);
+  }
+
+  abandon(callId: string, why: string): boolean {
+    const live = this.calls.get(callId);
+    if (!live?.hidden || live.view.status !== "active") return false;
+    this.drop(live, why);
+    return true;
+  }
+
+  private async sendTurn(live: Live, turn: Turn, text: string): Promise<boolean> {
+    const { id, agentId } = live.view;
+    const sent = await this.deps.sendToAgent(agentId, text, "andrei-call", id);
+    if (sent?.runId) turn.runId = sent.runId;
+    turn.busy = sent?.busy === true;
+    turn.queued = sent?.queued === true;
+    if (sent?.merged) this.joinTurn(live, turn, sent.into ?? null);
+    while (sent?.queued && !this.turnSent(agentId, id)) {
+      await pause(TURN_POLL_MS);
+      if (this.calls.get(id) !== live || live.view.status !== "active") return false;
+    }
+    turn.sendMs = Date.now() - turn.at;
+    return true;
+  }
+
+  private turnSent(agentId: string, callId: string): boolean {
+    try {
+      return this.deps.turnSent?.(agentId, callId) ?? true;
+    } catch (error) {
+      console.error(`call ${callId}: could not check the transfer turn: ${errorText(error)}`);
+      return false;
+    }
+  }
+
+  claim(callId: string): CallView | null {
+    const live = this.calls.get(callId);
+    if (!live || !live.hidden || live.view.status !== "active" || !live.view.from?.environment) return null;
+    this.reveal(live);
+    return copy(live.view);
+  }
+
+  async transfer(callId: string, to: { agentId: string; note?: string | null; intro?: string[] }): Promise<CallView> {
+    if (this.meeting?.has(callId)) {
+      await this.meeting.switch(callId, { agentId: to.agentId });
+      return this.get(callId)!;
+    }
+    const live = this.movable(callId);
+    if (to.agentId === live.view.agentId) throw new UserError(HOLDS_CALL, 400);
+    const moving: Moving = { next: null, away: false, handedOver: false, note: live.switching !== null ? SWITCHED_NOTE : to.note?.trim() || null, cut: null };
+    live.moving = moving;
+    const heard = live.switching ?? live.view.transcript.length;
+    live.aside ??= heard;
+    let next: CallView;
+    try {
+      next = await this.open(to.agentId, { from: { agentId: live.view.agentId, name: this.nameOf(live.view.agentId), callId: live.view.id }, note: moving.note, lastWords: null, language: live.language, intro: to.intro, room: live.view.room, firstAt: live.view.firstAt });
+    } catch (error) {
+      if (live.moving === moving) {
+        live.moving = null;
+        this.unhold(live);
+      }
+      throw error;
+    }
+    const opened = this.calls.get(next.id) ?? null;
+    if (live.moving !== moving || live.view.status !== "active" || !opened?.hidden) {
+      if (opened) this.drop(opened, "ended");
+      if (live.moving === moving) {
+        live.moving = null;
+        this.unhold(live);
+      }
+      throw new UserError(NOT_IN_CALL, 409);
+    }
+    moving.next = opened;
+    if (live.hearing) this.markNext(live);
+    this.meanwhile(live, opened, heard);
+    live.aside = null;
+    this.handover(live, moving, { agentId: next.agentId, name: this.nameOf(next.agentId), callId: next.id });
+    return next;
+  }
+
+  async transferAway(callId: string, to: CallPeer): Promise<string | null> {
+    const live = this.movable(callId);
+    if (!to.environment && to.agentId === live.view.agentId) throw new UserError(HOLDS_CALL, 400);
+    const moving: Moving = { next: null, away: true, handedOver: false, note: null, cut: null };
+    live.moving = moving;
+    const said = this.asideWords(live);
+    this.handover(live, moving, { ...to });
+    return said;
+  }
+
+  assertFree(agentId: string, holder: string | null = null): void {
+    if (agentId === holder) throw new UserError(HOLDS_CALL, 400);
+    if (this.liveFor(agentId)) throw new UserError(IN_A_CALL(this.nameOf(agentId)), 409);
+  }
+
+  holdWords(callId: string): void {
+    const live = this.calls.get(callId);
+    if (live?.view.status === "active") live.aside ??= live.view.transcript.length;
+  }
+
+  returnWords(callId: string): void {
+    const live = this.calls.get(callId);
+    if (live && !live.moving) this.unhold(live);
+  }
+
+  async switchTo(callId: string, to: SwitchTarget): Promise<void> {
+    if (this.meeting?.has(callId)) return this.meeting.switch(callId, to);
+    const live = this.movable(this.route(callId)?.view.id ?? callId);
+    if (live.switching !== null || live.aside !== null) throw new UserError(ALREADY_MOVING, 409);
+    if (!("environment" in to) && !("threadId" in to) && to.agentId === live.view.agentId) throw new UserError(HOLDS_CALL, 400);
+    const run = this.deps.switchCall;
+    if (!run) throw new UserError(NO_SWITCH, 503);
+    this.event("call-switch", live.view.agentId, { callId: live.view.id, to });
+    try {
+      await run(live.view.id, to, SWITCHED_NOTE, () => this.cutOff(live));
+    } catch (error) {
+      if (!live.moving) this.unhold(live);
+      this.event("call-switch-refused", live.view.agentId, { callId: live.view.id, to, error: errorText(error) });
+      throw error;
+    }
+  }
+
+  private cutOff(live: Live): void {
+    if (live.view.status !== "active") throw new UserError(NOT_IN_CALL, 409);
+    if (live.moving || live.switching !== null) throw new UserError(ALREADY_MOVING, 409);
+    live.switching = live.view.transcript.length;
+    live.aside ??= live.switching;
+    this.clearTimer(live, "hangup");
+    this.cutSpeech(live);
+    this.touch(live);
+  }
+
+  private asideWords(live: Live): string | null {
+    if (live.aside === null) return null;
+    const said = live.view.transcript.slice(live.aside).filter((line) => line.who === "andrei").map((line) => line.text);
+    return said.length > 0 ? said.join(" ") : null;
+  }
+
+  private unhold(live: Live): void {
+    if (live.switching === null && live.aside === null) return;
+    const said = this.asideWords(live);
+    live.switching = null;
+    live.aside = null;
+    if (live.view.status !== "active") return;
+    if (!live.hearing && !live.hidden) for (const request of live.held.splice(0)) this.say(live, request).catch((error: Error) => this.fail(live, "speak the reply", error));
+    if (!said) return;
+    const now = Date.now();
+    void this.passWords(live, { text: said, heardAt: now, heardTextAt: now, via: "batch", started: now, logged: true });
+  }
+
+  private meanwhile(live: Live, next: Live, from: number): void {
+    const said = live.view.transcript.slice(from).filter((line) => line.who === "andrei").map((line) => line.text);
+    if (said.length === 0) return;
+    const now = Date.now();
+    void this.passWords(next, { text: said.join(" "), heardAt: now, heardTextAt: now, via: "batch", started: now });
+  }
+
+  private movable(callId: string): Live {
+    const live = this.calls.get(callId);
+    if (!live || live.view.status !== "active") throw new UserError(NOT_IN_CALL, 409);
+    if (live.hidden) throw new UserError(CONNECTING, 409);
+    if (live.moving) throw new UserError(ALREADY_MOVING, 409);
+    return live;
+  }
+
+  private handover(live: Live, moving: Moving, to: CallPeer): void {
+    this.clearTimer(live, "hangup");
+    const started = Date.now();
+    const switched = live.switching !== null;
+    if (!switched) {
+      try {
+        this.deps.flushEarly?.(live.view.agentId);
+      } catch (error) {
+        this.fail(live, "hand over the early text", error as Error);
+      }
+    }
+    moving.handedOver = true;
+    const cut = new Promise<void>((resolve) => (moving.cut = resolve));
+    if (switched) moving.cut?.();
+    const deadline = new Promise<void>((resolve) => this.setTimer(live, "handover", this.handoverMaxMs, resolve));
+    Promise.race([this.drained(live), deadline, cut])
+      .then(() => {
+        this.clearTimer(live, "handover");
+        this.clearTimer(live, "drain");
+        if (live.moving !== moving || live.view.status !== "active") return;
+        if (moving.next) this.switchOver(live, moving.next, to, moving.note, Date.now() - started);
+        else this.leave(live, to, Date.now() - started);
+      })
+      .catch((error: Error) => this.fail(live, "hand the call over", error));
+  }
+
+  private async drained(live: Live): Promise<void> {
+    for (;;) {
+      const speech = live.speech;
+      await speech;
+      if (live.view.status !== "active") return;
+      if (speech !== live.speech) continue;
+      const left = live.playbackEnd - Date.now();
+      if (left <= 0) return;
+      await new Promise<void>((resolve) => this.setTimer(live, "drain", left, resolve));
+    }
+  }
+
+  private switchOver(live: Live, next: Live, to: CallPeer, note: string | null, waitMs: number): void {
+    live.moving = null;
+    if (!next.hidden || next.view.status !== "active") {
+      this.unhold(live);
+      return;
+    }
+    try {
+      this.deps.moveClient?.(live.view.id, next.view.id);
+    } catch (error) {
+      this.fail(live, "move the client", error as Error);
+    }
+    next.bound = live.bound;
+    try {
+      this.reveal(next);
+    } catch (error) {
+      this.unswitch(live, next, to, error as Error);
+      return;
+    }
+    const draft = live.draft;
+    live.draft = null;
+    const look = next.view.room?.[0]?.look ?? null;
+    live.view.to = { ...to, ...(look ? { look } : {}) };
+    const switched = live.switching !== null;
+    this.finish(live, "ended");
+    this.store(live);
+    if (draft) void this.passWords(next, draft);
+    if (switched) this.tell(live, HE_SWITCHED(to.name));
+    this.setTimer(next, "follow", this.followTimeoutMs, () => this.unfollowed(next));
+    this.event("call-transfer", live.view.agentId, { fromCall: live.view.id, toCall: next.view.id, to, noteChars: note?.length ?? 0, waitMs, ...(switched ? { switched: true } : {}) });
+    this.prune();
+  }
+
+  private leave(live: Live, to: CallPeer, waitMs: number): void {
+    live.moving = null;
+    const draft = live.draft;
+    live.draft = null;
+    if (draft) live.view.transcript.push({ who: "andrei", text: draft.text, at: this.stamp() });
+    live.view.to = to;
+    const switched = live.switching !== null;
+    const said = this.asideWords(live);
+    this.finish(live, "ended");
+    this.store(live);
+    if (switched) this.tell(live, HE_SWITCHED(to.environment ? `${to.name} on ${to.environment.name}` : to.name, said && to.environment ? TRANSFER_TEXT.movedWords(to.environment.name, said) : null));
+    const { ticket: _ticket, ...peer } = to;
+    this.event("call-transfer", live.view.agentId, { fromCall: live.view.id, to: peer, toEnvironment: to.environment?.name ?? null, waitMs, ...(switched ? { switched: true } : {}) });
+    this.prune();
+  }
+
+  private unswitch(live: Live, next: Live, to: CallPeer, error: Error): void {
+    this.fail(live, "switch the call over", error);
+    try {
+      this.deps.moveClient?.(next.view.id, live.view.id);
+    } catch (moved) {
+      this.fail(live, "move the client back", moved as Error);
+    }
+    const shown = !next.hidden;
+    next.hidden = true;
+    this.drop(next, "failed");
+    if (shown) {
+      next.hidden = false;
+      this.store(next);
+    }
+    this.touch(live);
+    this.unhold(live);
+    this.event("call-transfer-failed", live.view.agentId, { fromCall: live.view.id, toCall: next.view.id, to, why: error.message });
+  }
+
+  private store(live: Live): void {
+    try {
+      this.save(live);
+    } catch (error) {
+      this.fail(live, "save the call", error as Error);
+    }
+  }
+
+  private reveal(live: Live): void {
+    const from = live.view.from;
+    if (from && live.view.room) live.view.room = leftNow(live.view.room, from, this.clockMs(), this.deps.environment ?? null);
+    this.deps.saveCall(copy(live.view));
+    live.hidden = false;
+    this.clearTimer(live, "claim");
+    this.setPhase(live, live.phase);
+    if (!live.hearing) for (const request of live.held.splice(0)) this.say(live, request).catch((error: Error) => this.fail(live, "speak the reply", error));
+    this.touch(live);
+  }
+
+  private drop(live: Live, why: string): void {
+    if (!live.hidden || live.view.status !== "active") return;
+    let withdrawn = false;
+    try {
+      withdrawn = this.deps.withdrawTurn?.(live.view.agentId, live.view.id) ?? false;
+    } catch (error) {
+      console.error(`call ${live.view.id}: could not withdraw the transfer turn: ${errorText(error)}`);
+    }
+    const from = live.view.from ? { ...live.view.from } : null;
+    const name = from?.name ?? "";
+    const reasons = live.held.filter((request) => request.kind === "reason").map((request) => request.text);
+    this.remove(live);
+    if (!withdrawn) this.tell(live, `${ownerHeader("call ended")}\n${why === "ended" ? ENDED_DURING(name) : NEVER_REACHED(name)}`);
+    if (why === "unclaimed") this.notify(live.view.agentId, UNCLAIMED_NOTICE(name));
+    for (const reason of reasons) this.postReason(live, reason);
+    this.event("call-transfer-abandoned", live.view.agentId, { callId: live.view.id, from, why });
+  }
+
+  private remove(live: Live): void {
+    this.finish(live, "ended");
+    this.calls.delete(live.view.id);
+  }
+
+  shutdown(): void {
+    for (const live of this.calls.values()) this.remove(live);
+  }
+
+  private unfollowed(live: Live): void {
+    if (live.view.status !== "active") return;
+    const from = live.view.from ? { ...live.view.from } : null;
+    const name = from?.name ?? "";
+    this.close(live, NOT_FOLLOWED(name));
+    this.notify(live.view.agentId, UNFOLLOWED_NOTICE(name, this.nameOf(live.view.agentId)));
+    this.event("call-transfer-abandoned", live.view.agentId, { callId: live.view.id, from, why: "not followed" });
+  }
+
+  private route(callId: string, words = false): Live | undefined {
+    let live = this.calls.get(callId);
+    while (live?.view.status === "ended" && live.view.to?.callId && !live.view.to.environment) live = this.calls.get(live.view.to.callId);
+    const next = words ? live?.moving?.next : null;
+    return next && next.view.status === "active" ? next : live;
+  }
+
+  private markNext(live: Live): void {
+    const next = live.moving?.next;
+    if (!next || next.view.status !== "active") return;
+    this.listen(next);
+    next.carried = next.speechEpoch;
+    if (next.phase === "thinking") this.setPhase(next, "listening");
+  }
+
+  private passWords(live: Live, piece: Piece): Promise<void> {
+    const step = live.inbound.then(() => this.deliverWords(live, piece));
+    live.inbound = step.catch((error: Error) => this.fail(live, "send his words", error));
+    return step;
+  }
+
+  private movedAway(live: Live, piece: Piece, kind = "moved-away"): void {
+    live.view.transcript.push({ who: "andrei", text: piece.text, at: this.stamp() });
+    this.save(live);
+    this.noteSpeech(live, kind, { chars: piece.text.length });
+  }
+
+  private async lateWords(live: Live, piece: Piece): Promise<void> {
+    const next = this.route(live.view.id, true);
+    if (next && next !== live && next.view.status === "active") return this.passWords(next, piece);
+    if (live.view.to?.environment) this.movedAway(live, piece);
+  }
+
+  private quietNext(live: Live, words: boolean): void {
+    const next = this.route(live.view.id, true);
+    if (!next || next === live || next.view.status !== "active" || !next.hearing || next.carried !== next.speechEpoch) return;
+    next.carried = null;
+    if (!words) return this.release(next);
+    this.clearTimer(next, "hearing");
+    next.hearing = false;
+    next.quietSince = Date.now();
+  }
+
+  private postReason(live: Live, reason: string): void {
+    try {
+      this.deps.postMissedReason(live.view.agentId, reason);
+    } catch (error) {
+      this.fail(live, "post the missed reason", error as Error);
+    }
+  }
+
+  private arrivalText(from: CallOrigin, arrival: Arrival): string {
+    const server = from.environment ? ` on ${from.environment.name}` : "";
+    const intro = (arrival.intro ?? []).map((line) => line.trim()).filter(Boolean).map((line) => `(${line})`);
+    const note = arrival.note?.trim();
+    return [ownerHeader("call"), `(${from.name}${server} ${TRANSFERRED})`, ...intro, ...(note ? [`(their note: ${note})`] : []), SPEAK_FIRST, CALL_LINE, HAND_ON].join("\n");
+  }
+
+  private seat(agentId: string): RoomSeat {
+    let about: { look: string | null; task: SeatTask | null } = { look: null, task: null };
+    try {
+      about = this.deps.seatOf?.(agentId) ?? about;
+    } catch (error) {
+      console.error(`call seat for ${agentId}: ${errorText(error)}`);
+    }
+    return { agentId, name: this.nameOf(agentId), look: about.look, environment: null, task: about.task ? { ...about.task } : null, state: "here", leftAt: null };
+  }
+
+  private nameOf(agentId: string): string {
+    try {
+      return this.deps.agentName?.(agentId) || agentId;
+    } catch {
+      return agentId;
+    }
+  }
+
+  private notify(agentId: string, text: string): void {
+    try {
+      this.deps.notice?.(agentId, text);
+    } catch (error) {
+      console.error(`call notice for ${agentId}: ${(error as Error).message}`);
+    }
+  }
+
+  private event(kind: string, agentId: string, detail: object): void {
+    try {
+      this.deps.log?.(kind, agentId, detail);
+    } catch {}
   }
 
   async settled(callId: string): Promise<void> {
@@ -1027,13 +1671,25 @@ export class CallManager {
     }
   }
 
-  private async receive(live: Live, transcribed: Promise<Heard>, heardAt: number, epoch: number, whole = false, sound: PhraseSound | null = null): Promise<void> {
+  private async receive(live: Live, transcribed: Promise<Heard>, heardAt: number, epoch: number, utteranceId: string | null, version?: number, whole = false, sound: PhraseSound | null = null): Promise<void> {
     const outcome = await transcribed;
     const heardTextAt = Date.now();
-    if (live.view.status !== "active") return;
     const again = live.hearing && live.speechEpoch !== epoch;
+    if (live.view.floor && live.view.floor.floorVersion !== version) {
+      if (!again) this.quietInput(live.view.id);
+      if (outcome.heard && meaningful(outcome.heard.text)) this.floorError(live.view.id, "The speaker changed. Please repeat your request.");
+      return;
+    }
+    if (live.view.status !== "active") {
+      const late = outcome.heard?.text.trim() ?? "";
+      const words = meaningful(late) && !this.isEcho(live, late) && !isNoise(late, sound, this.spokenInCall(live));
+      if (!again) this.quietNext(live, words);
+      if (words) return this.lateWords(live, { text: late, heardAt, heardTextAt, via: outcome.via ?? "batch", started: heardAt });
+      return;
+    }
     if (!outcome.heard) {
       live.held = live.held.filter((request) => !request.rest);
+      if (!again) this.quietNext(live, false);
       if (live.hearing && !again) this.release(live);
       const message = outcome.error?.message ?? "unknown error";
       console.error(`call ${live.view.id}: transcription failed: ${message}`);
@@ -1052,6 +1708,7 @@ export class CallManager {
     const noise = !nothing && isNoise(text, sound, this.spokenInCall(live));
     if (sound && !nothing) this.noteSpeech(live, noise ? "dropped" : "phrase", { ...(noise ? { reason: "noise", text: text.slice(0, 200) } : { chars: text.length }), ...sound });
     if (nothing || noise) {
+      if (!again) this.quietNext(live, false);
       if (live.hearing && !again) this.release(live);
       return;
     }
@@ -1060,17 +1717,22 @@ export class CallManager {
       this.clearTimer(live, "hangup");
       live.hearing = false;
       live.quietSince = Date.now();
+      this.quietNext(live, true);
     }
     if (outcome.heard.language) live.language = outcome.heard.language;
-    const draft = this.takeDraft(live);
+    const directed = this.meeting?.addressed(live.view.id, text);
+    const pending = this.takeDraft(live);
+    const draft = directed ? null : pending;
     const piece: Piece = { text: draft ? joinPieces(draft.text, text) : text, heardAt: draft?.heardAt ?? heardAt, heardTextAt, via: draft?.via ?? outcome.via ?? "batch", started: draft?.started ?? Date.now() };
+    piece.utteranceId = utteranceId ?? undefined;
+    piece.version = draft?.version ?? version;
     const cut = !again && !whole && unfinished(piece.text, outcome.heard.turnProbability);
     const left = Math.min(heardTextAt + this.holdMaxMs, piece.started + DRAFT_MAX_MS) - Date.now();
-    if ((again || cut) && left > 0) {
+    if (!directed && (again || cut) && left > 0) {
       live.draft = piece;
       this.setTimer(live, "hold", left, () => this.flushDraft(live));
       if (!again && live.phase === "listening" && this.pendingCount(live) > 0) this.setPhase(live, "thinking");
-      if (cut) this.setTimer(live, "draft", DRAFT_HOLD_MS, () => this.flushDraft(live));
+      if (cut) this.setTimer(live, "draft", this.draftHoldMs, () => this.flushDraft(live));
       this.noteSpeech(live, again ? "held-talking" : "held-unfinished", { chars: piece.text.length });
       return;
     }
@@ -1093,10 +1755,22 @@ export class CallManager {
   }
 
   private async deliverWords(live: Live, piece: Piece): Promise<void> {
-    if (live.view.status !== "active") return;
+    if (live.view.status !== "active") return this.lateWords(live, piece);
+    const next = live.moving?.next;
+    if (next && next.view.status === "active") return this.passWords(next, piece);
+    if (live.moving?.away || live.aside !== null) {
+      this.movedAway(live, piece, live.moving?.away ? "moved-away" : "aside");
+      return;
+    }
+    if (!piece.routed && this.meeting?.has(live.view.id)) {
+      if (await this.meeting.words(live.view.id, piece, live.language)) return;
+      if (live.view.floor?.floorVersion !== piece.version || live.parked) return;
+    }
     const { text } = piece;
-    live.view.transcript.push({ who: "andrei", text, at: this.stamp() });
-    this.save(live);
+    if (!piece.logged) {
+      live.view.transcript.push({ who: "andrei", text, at: this.stamp(), ...this.tag(live, piece.utteranceId) });
+      this.save(live);
+    }
     if (words(text).length >= 3 && /[\p{Script=Cyrillic}\p{Script=Latin}]/u.test(text)) live.tongue = textLanguage(text);
     if (live.notice) {
       this.dropHeld(live);
@@ -1136,6 +1810,11 @@ export class CallManager {
     const busy = this.pendingCount(live) > 0;
     const heard = live.pending.some((turn) => turn.spoke) ? this.lastSaid(live) : null;
     const lines = [ownerHeader("call")];
+    if (piece.first) {
+      if (piece.intro) lines.push(...piece.intro.map((line) => "(" + line + ")"));
+      lines.push("(You have the floor in a live meeting. Use only your own work and conversation. Ask for clarification if details are missing. Speak one brief sentence now, in " + (live.language ?? "the owner's language") + ".)", CALL_LINE);
+      if (!text) lines.push(piece.report ? "(Give your completed report now.)" : "(Give a short update on your own work.)");
+    }
     const justCalled = live.justCalled;
     const interrupted = live.interrupted;
     const { cutItem } = live;
@@ -1148,8 +1827,8 @@ export class CallManager {
     if (seed) live.late = { runId: seed.runId!, key: seed.key!, text: dropped.filter((request) => request.runId === seed.runId).map((request) => request.text).join(" ") };
     if (justCalled) lines.push(JUST_CALLED);
     if (interrupted) lines.push(cut !== null && goneOn ? WAS_CUT(lastWords(cut)) : INTERRUPTED(cut === null ? null : lastWords(cut)));
-    if (live.aside) lines.push(ASIDE);
-    live.aside = false;
+    if (live.noticeAside) lines.push(ASIDE);
+    live.noticeAside = false;
     if (piece.typed) lines.push(piece.typed === "all" ? TYPED : TYPED_END);
     if (unsaid.length > 0) lines.push(NOT_SAID(unsaid));
     else if (busy && heard === null) lines.push(KEPT_TALKING);
@@ -1167,8 +1846,13 @@ export class CallManager {
     this.schedulePending(live);
     live.wait = { at: turn.at, said: live.wait?.said ?? false };
     if (live.phase !== "speaking") this.setPhase(live, live.hearing ? "listening" : "thinking");
+    const version = live.view.floor?.floorVersion;
     try {
-      const sent = await this.deps.sendToAgent(live.view.agentId, lines.join("\n"), "andrei-call", live.view.id);
+      const sent = await this.deps.sendToAgent(live.view.agentId, lines.join("\n"), "andrei-call", live.view.id, busy && dropped.length === 0 ? { steer: true } : undefined);
+      if (live.view.floor?.floorVersion !== version) {
+        if (sent?.runId) live.staleRuns?.add(sent.runId);
+        return;
+      }
       turn.sendMs = Date.now() - heardTextAt;
       if (sent?.runId) turn.runId = sent.runId;
       turn.busy = sent?.busy === true;
@@ -1176,6 +1860,8 @@ export class CallManager {
       if (sent?.merged) this.joinTurn(live, turn, sent.into ?? null);
       this.armWait(live);
     } catch (error) {
+      if (live.view.floor?.floorVersion !== version) return;
+      if (!piece.routed && live.view.floor) this.floorError(live.view.id, "The bird could not take that request.");
       console.error(`call ${live.view.id}: could not reach the agent: ${(error as Error).message}`);
       live.justCalled ||= justCalled;
       live.interrupted ||= interrupted;
@@ -1189,6 +1875,7 @@ export class CallManager {
         live.wait = null;
         if (live.phase === "thinking") this.setPhase(live, "listening");
       }
+      if (piece.routed) throw new UserError("The bird could not take that request.", 503);
     }
   }
 
@@ -1199,7 +1886,8 @@ export class CallManager {
 
   private isEcho(live: Live, text: string): boolean {
     const now = Date.now();
-    const recent = live.items.filter((item) => item.spoken.length > 0 && item.ends + ECHO_SLACK_MS > now);
+    const before = live.view.from?.callId ? this.calls.get(live.view.from.callId) : undefined;
+    const recent = [...live.items, ...live.relayed, ...(before?.items ?? [])].filter((item) => item.spoken.length > 0 && item.ends + ECHO_SLACK_MS > now);
     if (recent.length === 0) return false;
     const heard = words(text);
     if (heard.length === 0) return false;
@@ -1224,8 +1912,9 @@ export class CallManager {
 
   private create(agentId: string, direction: "in" | "out", status: "active" | "ringing", reason: string | null): Live {
     const id = `c${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
+    const startedAt = this.stamp();
     const live: Live = {
-      view: { id, agentId, direction, status, reason, startedAt: this.stamp(), endedAt: null, transcript: [] },
+      view: { id, agentId, direction, status, reason, startedAt, firstAt: startedAt, endedAt: null, transcript: [], room: [this.seat(agentId)] },
       phase: "listening",
       seq: 0,
       itemSeq: 0,
@@ -1262,7 +1951,7 @@ export class CallManager {
       plays: 0,
       heard: [],
       talked: false,
-      aside: false,
+      noticeAside: false,
       told: new Set(),
       late: null,
       unsaid: [],
@@ -1271,6 +1960,13 @@ export class CallManager {
       cutOff: new Set(),
       stopped: false,
       short: new Map(),
+      hidden: false,
+      moving: null,
+      carried: null,
+      ending: new AbortController(),
+      switching: null,
+      aside: null,
+      relayed: [],
     };
     this.calls.set(id, live);
     return live;
@@ -1295,11 +1991,7 @@ export class CallManager {
       return;
     }
     const reason = live.view.reason ?? "";
-    try {
-      this.deps.postMissedReason(live.view.agentId, reason);
-    } catch (error) {
-      this.fail(live, "post the missed reason", error as Error);
-    }
+    this.postReason(live, reason);
     this.tell(live, `${ownerHeader("missed the call")}\nCall reason: ${reason || "(none)"}\nThe reason was posted to him as an urgent message.`);
     this.prune();
   }
@@ -1315,6 +2007,7 @@ export class CallManager {
     for (const streamId of [...live.streams.keys()]) this.dropStream(live, streamId);
     live.view.status = status;
     live.view.endedAt = this.stamp();
+    live.ending.abort();
   }
 
   private prune(): void {
@@ -1355,12 +2048,12 @@ export class CallManager {
       }
       this.track(live, item);
       this.setPhase(live, "speaking");
-      outcome = await this.speakParts(live, item, parts, language, generation, request.kind === "notice" ? null : this.voiceFor(live.view.agentId), say, request.turn);
+      outcome = await this.speakParts(live, item, parts, language, generation, request.kind === "notice" ? null : this.voiceFor(live.view.agentId), say, request.turn, request.onFirstAudio);
     } finally {
       if (request.turn && !request.returned) this.logTurn(live, request.turn, null, outcome);
       if (parts.length > 0) this.logSay(live, item, request, say, parts.length, outcome);
       if (!request.returned) this.afterSpeech(live, item, outcome);
-      if (request.hangup && outcome === "done") this.scheduleHangup(live);
+      if (!request.returned && request.hangup && outcome === "done") this.scheduleHangup(live);
       if (request.kind === "notice") this.afterNotice(live, outcome);
     }
   }
@@ -1376,7 +2069,7 @@ export class CallManager {
     return said;
   }
 
-  private async speakParts(live: Live, item: Item, parts: Part[], language: string, generation: number, voiceId: string | null, say: Say, turn?: Turn): Promise<Outcome> {
+  private async speakParts(live: Live, item: Item, parts: Part[], language: string, generation: number, voiceId: string | null, say: Say, turn?: Turn, onFirstAudio?: (item: number) => void): Promise<Outcome> {
     const abort = new AbortController();
     live.abort = abort;
     const jobs: (Prefetch | undefined)[] = [];
@@ -1410,6 +2103,10 @@ export class CallManager {
           if (!pulled.chunk) break;
           this.setBanner("voice-tts", null);
           this.send(live, pulled.chunk, item, first ? parts[index]!.text : null, say);
+          if (onFirstAudio) {
+            onFirstAudio(item.id);
+            onFirstAudio = undefined;
+          }
           if (turn) turn.spoke = true;
           if (turn && !turn.logged) this.logTurn(live, turn, Date.now(), "spoken");
           first = false;
@@ -1452,7 +2149,7 @@ export class CallManager {
         line.text = `${before} ${item.text}${cut || before !== line.text ? CUT_MARK : ""}`;
         item.line = last;
       } else {
-        live.view.transcript.push({ who: "agent", text: cut ? `${item.text}${CUT_MARK}` : item.text, at: this.stamp() });
+        live.view.transcript.push({ who: "agent", text: cut ? `${item.text}${CUT_MARK}` : item.text, at: this.stamp(), ...this.tag(live) });
         item.line = live.view.transcript.length - 1;
         if (said) said.line = item.line;
       }
@@ -1470,7 +2167,12 @@ export class CallManager {
       item.ends = live.playbackEnd;
     }
     live.seq += 1;
-    const buffered = this.deps.sendAudio(live.view.id, { t: "call.audio", callId: live.view.id, seq: live.seq, mime: chunk.mime, item: item.id }, chunk.bytes);
+    if (live.guest) {
+      live.guest({ type: "audio", item: item.id, mime: chunk.mime, kind: item.kind, data: chunk.bytes.toString("base64"), ...(text ? { words: text } : {}) });
+      if (say) this.noteSent(say, chunk, 0);
+      return;
+    }
+    const buffered = this.deps.sendAudio(live.view.id, { t: "call.audio", callId: live.view.id, seq: live.seq, mime: chunk.mime, item: item.id, ...(live.view.floor ? { ...this.tag(live), kind: item.kind } : {}) }, chunk.bytes);
     if (say) this.noteSent(say, chunk, typeof buffered === "number" ? buffered : 0);
   }
 
@@ -1532,8 +2234,9 @@ export class CallManager {
   }
 
   private hangUpAfterSpeech(live: Live): void {
+    const version = live.view.floor?.floorVersion;
     void live.speech.then(() => {
-      if (!live.hearing) this.scheduleHangup(live);
+      if (!live.hearing && live.view.floor?.floorVersion === version) this.scheduleHangup(live);
     });
   }
 
@@ -1575,9 +2278,9 @@ export class CallManager {
 
   private armWait(live: Live): void {
     const wait = live.wait;
-    if (!wait || wait.said || this.fillerDelayMs <= 0 || live.phase !== "thinking" || !live.pending.some((turn) => turn.busy)) return;
+    if (live.hidden || live.parked || live.moving || live.switching !== null || !wait || wait.said || this.fillerDelayMs <= 0 || live.phase !== "thinking" || !live.pending.some((turn) => turn.busy)) return;
     this.setTimer(live, "filler", Math.max(0, wait.at + this.fillerDelayMs - Date.now()), () => {
-      if (live.wait === wait && !wait.said && live.phase === "thinking" && !live.hearing && !live.draft && live.view.status === "active") this.sayWait(live);
+      if (!live.hidden && !live.parked && !live.moving && live.switching === null && live.wait === wait && !wait.said && live.phase === "thinking" && !live.hearing && !live.draft && live.view.status === "active") this.sayWait(live);
     });
   }
 
@@ -1617,6 +2320,7 @@ export class CallManager {
   }
 
   private touch(live: Live): void {
+    if (live.hidden || live.guest) return;
     this.setTimer(live, "idle", this.idleTimeoutMs, () => this.end(live.view.id));
   }
 
@@ -1683,13 +2387,17 @@ export class CallManager {
 
   private setPhase(live: Live, phase: Phase): void {
     live.phase = phase;
-    this.deps.broadcast({ t: "call.phase", callId: live.view.id, phase });
+    if (live.guest) live.guest({ type: "phase", phase });
+    else if (!live.hidden && !live.parked) this.deps.broadcast({ t: "call.phase", callId: live.view.id, phase });
     if (phase === "thinking") this.armWait(live);
     else this.clearTimer(live, "filler");
   }
 
   private save(live: Live): void {
-    this.deps.saveCall(copy(live.view));
+    if (live.guest) {
+      const line = live.view.transcript.at(-1);
+      if (line) live.guest({ type: "line", line, index: live.view.transcript.length - 1 });
+    } else if (!live.hidden) this.deps.saveCall(copy(live.view));
   }
 
   private tell(live: Live, text: string): void {
@@ -1702,5 +2410,9 @@ export class CallManager {
 
   private stamp(): string {
     return (this.deps.now ? this.deps.now() : new Date()).toISOString();
+  }
+
+  private clockMs(): number {
+    return (this.deps.now ? this.deps.now() : new Date()).getTime();
   }
 }

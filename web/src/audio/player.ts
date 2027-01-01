@@ -3,7 +3,7 @@ import { tapPlayback } from "./level.ts";
 import { setPlaying, setSounding } from "./playback.ts";
 import { stretchBuffer } from "./stretch.ts";
 
-export type EnqueueOptions = { greeting?: boolean };
+export type EnqueueOptions = { greeting?: boolean; audible?(at: number): void; scheduled?(at: number): void };
 export type Player = { enqueue(mp3: ArrayBuffer, opts?: EnqueueOptions): void; stopAll(): void; duck(on: boolean): void; holdFor(seconds: number): void; resumeIn(seconds: number): void; isPlaying(): boolean; onIdle(cb: () => void): void };
 
 export const DUCKED_GAIN = 0.15;
@@ -69,7 +69,7 @@ export function createPlayer(options: PlayerOptions = {}): Player {
     }
   };
 
-  const play = (context: AudioContext, buffer: AudioBuffer, greeting: boolean) => {
+  const play = (context: AudioContext, buffer: AudioBuffer, greeting: boolean, { audible, scheduled }: EnqueueOptions = {}) => {
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(destination(context));
@@ -84,6 +84,15 @@ export function createPlayer(options: PlayerOptions = {}): Player {
       settle();
     };
     source.start(startAt);
+    if (scheduled && context.state === "running") scheduled(performance.now() + (startAt - context.currentTime + (context.outputLatency || 0)) * 1000);
+    if (audible && context.state === "running") {
+      const first = buffer.getChannelData(0).findIndex((value) => Math.abs(value) > 0.008);
+      if (first < 0) return;
+      const stamp = context.getOutputTimestamp?.();
+      const onset = startAt + first / buffer.sampleRate;
+      const at = stamp?.performanceTime && stamp.contextTime ? stamp.performanceTime + (onset - stamp.contextTime) * 1000 : performance.now() + (onset - context.currentTime + (context.outputLatency || 0)) * 1000;
+      setTimeout(() => { if (sources.has(source) && context.state === "running") audible(at); }, Math.max(0, at - performance.now()));
+    }
   };
 
   return {
@@ -113,7 +122,7 @@ export function createPlayer(options: PlayerOptions = {}): Player {
           const buffer = await decoded;
           pending -= 1;
           if (greeting) pendingQuiet -= 1;
-          if (mine === generation && buffer) play(context, faster(context, buffer, options.rate?.() ?? 1), greeting);
+          if (mine === generation && buffer) play(context, faster(context, buffer, options.rate?.() ?? 1), greeting, opts);
           else settle();
         })
         .catch((error: unknown) => {
