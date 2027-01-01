@@ -252,7 +252,6 @@ export function renderChatLine(message: Message, stamp: (iso: string) => string,
     return `${at} · you: card ${body.questionId} «${cut(String(body.task ?? ""), 80)}»: ${cut(String(body.question ?? ""), 300)} → ${answer}`;
   }
   if (message.kind === "call") {
-    if (body.floor) return null;
     const who = body.direction === "out" ? `you called ${ownerName()}` : `${ownerName()} called you`;
     const reason = body.reason ? `, reason: ${cut(String(body.reason), 200)}` : "";
     const transcript: { who: string; text: string }[] = Array.isArray(body.transcript) ? body.transcript : [];

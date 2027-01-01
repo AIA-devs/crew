@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { WebSocket } from "ws";
 import { CallManager, type CallView } from "../server/voice/call.ts";
 import { voiceRoute } from "../server/voice/floor.ts";
+import type { RoomSeat } from "../server/voice/room.ts";
 import { boot, fakeVoice, makeApp, sentTo, tempDir, waitFor } from "./helpers.ts";
 
 async function freePort() {
@@ -83,14 +84,28 @@ test("explicit floor commands and direct questions only, no mention routing", ()
   assert.ok(ambiguous && "error" in ambiguous);
 });
 
-test("a server or project name on its own goes to its orchestrator", () => {
+test("a name on its own, or in a sentence about that bird, leaves the call where it is; a request or an address moves it", () => {
   const servers = [{ name: "Helios", url: "http://127.0.0.1" }];
   const scope = { kind: "project" as const, name: "Orbit", environment: "Helios", agentId: "beta", agentName: "Beta" };
   const route = (text: string) => voiceRoute(text, [], [], servers, null, [scope]);
-  assert.deepEqual(route("Helios."), { to: { environment: "Helios" }, question: "" });
-  assert.deepEqual(route("Orbit"), { to: { environment: "Helios", agentId: "beta" }, question: "" });
-  assert.deepEqual(route("Project Orbit."), route("Orbit"));
-  assert.equal(route("We should check Orbit."), null);
+  for (const text of ["Helios.", "Orbit", "Project Orbit.", "We should check Orbit."]) assert.equal(route(text), null, text);
+  assert.deepEqual(route("Switch to Helios."), { to: { environment: "Helios" }, question: "" });
+  assert.deepEqual(route("Switch to project Orbit."), { to: { environment: "Helios", agentId: "beta" }, question: "" });
+  const oleg = { name: "Олег", agentId: "oleg", environment: null };
+  const birds = [oleg, { name: "Мегачел", agentId: "megachel", environment: null }, { name: "Владислав", agentId: "server", environment: null }, { name: "Анатолий", agentId: "rvn", environment: null }, { name: "RECAPP", agentId: "recapp", environment: null }];
+  const said = (text: string, seats: RoomSeat[] = []) => voiceRoute(text, seats, birds, [], null);
+  for (const text of [
+    "Олег сказал, что всё готово.", "Мегачел опять тупит.", "Владислав там переезжает.", "Олег.", "Олег, он вчера всё сломал.", "Анатолий, кстати, тоже так думает.",
+    "Давай сделаем так.", "Давай Олега подключим потом.", "Давай, Олег уже закончил.", "Переведи на английский этот текст.", "Подключи базу к серверу.", "Позови меня, когда закончишь.",
+    "Переключи на тёмную тему.", "Дай слово в конце всем.", "Передай Олегу, что всё готово.", "Говори.", "Давай.", "Слушаю.", "Call me back later.", "Share with me the numbers.",
+  ]) assert.equal(said(text), null, text);
+  for (const [text, agentId, question] of [
+    ["Переключи меня на Олега.", "oleg", ""], ["Давай переключи на Мегачела.", "megachel", ""], ["Хочу поговорить с Анатолием.", "rvn", ""], ["Соедини с Владиславом.", "server", ""],
+    ["Олег, проверь сборку.", "oleg", "проверь сборку."], ["Владислав, как дела?", "server", "как дела?"], ["RECAPP, что ты сейчас делаешь?", "recapp", "что ты сейчас делаешь?"], ["Олег, говори.", "oleg", ""],
+  ] as const) assert.deepEqual(said(text), { to: { agentId }, question }, text);
+  const raised: RoomSeat = { ...oleg, look: null, task: null, state: "left", leftAt: null, handRaised: true, handOrder: 1 };
+  for (const text of ["Давай, Олег.", "Говори.", "Go ahead."]) assert.deepEqual(said(text, [raised]), { to: { agentId: "oleg" }, question: "" }, text);
+  assert.equal(said("Давай.", [raised]), null);
 });
 
 test("calling a named bird with or without a raised hand leaves the other hands in order", async (t) => {

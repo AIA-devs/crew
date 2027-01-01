@@ -444,6 +444,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     turnSent: (agentId, callId) => agents.turnSent(agentId, callId),
     withdrawTurn: (agentId, callId) => agents.withdrawTurn(agentId, callId),
     saveCall: (call) => actions.saveCall(call),
+    savePart: (call) => actions.savePart(call),
     postMissedReason: (agentId, reason) => actions.postMissedReason(agentId, reason),
     broadcast,
     sendAudio: (callId, header, bytes) => hub.sendAudio(callId, header, bytes),

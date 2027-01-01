@@ -33,7 +33,7 @@ function valid(input: GuestRequest): boolean {
     case "reserve": case "hear": case "cut": case "quiet": case "leave": return true;
     case "invited": return typeof input.id === "string" && typeof input.result === "string" && input.result.length <= 500;
     case "assign": return typeof input.text === "string" && input.text.length <= 8000 && typeof input.taskId === "string" && /^[\w-]{1,100}$/.test(input.taskId);
-    case "words": return typeof input.id === "string" && input.id.length <= 150 && typeof input.text === "string" && input.text.length < 64000 && (input.language == null || /^[\w-]{1,24}$/.test(input.language)) && typeof input.first === "boolean";
+    case "words": return typeof input.id === "string" && input.id.length <= 150 && typeof input.text === "string" && input.text.length < 64000 && (input.language == null || /^[\w-]{1,24}$/.test(input.language)) && typeof input.first === "boolean" && (input.refused === undefined || typeof input.refused === "string" && input.refused.length <= 500);
     case "present": return input.frame?.t === "call.present";
     default: return false;
   }

@@ -458,8 +458,8 @@ export class Supervisor {
   }
 
   private callPart(callId: string, words: boolean, version: unknown): CallPart {
-    const stale = typeof version === "number" && this.deps.calls().floorVersion?.(callId) !== version;
-    return { callId, words, stale };
+    const now = this.deps.calls().floorVersion?.(callId);
+    return { callId, words, stale: typeof version === "number" && now !== undefined && now !== version };
   }
 
   private steeredCall(messageId: string): CallPart | null {
@@ -774,7 +774,7 @@ export class Supervisor {
     const parts = this.callParts(run, t3.messages(threadId, { runId: run.runId }));
     let answered: string | null = null;
     for (const answer of run.status === "completed" ? answers.slice(0, -1) : answers) {
-      if (!answer.marked || parts.get(answer.id)?.stale || (send?.payload.meetingTask && !parts.has(answer.id))) continue;
+      if (!answer.marked || (send?.payload.meetingTask && !parts.has(answer.id))) continue;
       const key = sentKey(answer.id);
       const { topic, text, quiet } = readAnswer(answer);
       if (!store.isProcessed(key)) {
@@ -1075,7 +1075,6 @@ export class Supervisor {
         store.addEvent("meeting-task-ready", agentId, { runId: run.runId });
         if (!part) return;
       }
-      if (part?.stale) return;
       const { topic, said, text, quiet } = readAnswer(last);
       const silent = quiet !== null;
       const posted = last?.marked === true && store.isProcessed(sentKey(last.id));
@@ -1083,8 +1082,8 @@ export class Supervisor {
       fileRest(topic, silent || posted ? [] : [this.deps.chat.post(agentId, "agent", "text", { text, via: part ? "call" : "text" }).id]);
       const rest = silent ? "" : early ? early.rest.trim() : said;
       const spoken = goodbye ? `${rest}\n[[hangup]]`.trim() : rest;
-      if (part?.words) await this.reply(part.callId, spoken || SILENT, run, last!.id);
-      else if (part && spoken) this.says(part.callId, spoken, last!.id, run.runId);
+      if (part?.words && !part.stale) await this.reply(part.callId, spoken || SILENT, run, last!.id);
+      else if (part && !part.stale && spoken) this.says(part.callId, spoken, last!.id, run.runId);
       await answerCalls(SILENT, part?.words ? part.callId : null, last?.id);
       store.addEvent("agent-turn", agentId, { runId: run.runId, source, silent: silent && answered === null, topic, tokens: this.deps.t3.contextTokens(threadId)?.used ?? null });
       return;

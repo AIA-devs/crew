@@ -9,6 +9,7 @@ import { type Announcement, CallManager, callsOut, estimateMs, type CallView, jo
 import type { SpeechChunk, VoiceProvider } from "../server/voice/provider.ts";
 import type { PhraseSound } from "../server/voice/stray.ts";
 import { pcmToWav } from "../server/voice/wav.ts";
+import { inMeetings } from "./meeting-mode.ts";
 
 type Entry =
   | { kind: "agent"; agentId: string; text: string; source: string; callId: string }
@@ -47,7 +48,9 @@ type Options = {
 
 type ScriptedVoice = VoiceProvider & { identity: string; spoken: { text: string; language: string | null }[]; voiced: { text: string; voiceId: string | null }[]; held(): string[]; releaseOne(): void; release(): void };
 
+const NOT_PASSED = ["Не получилось передать твои слова.", "Повтори, пожалуйста."];
 const FIXED = new Set([
+  ...NOT_PASSED,
   "Да, слушаю.",
   "Yes, I'm listening.",
   "Секунду, я тут, доделываю одно дело.",
@@ -1803,9 +1806,9 @@ describe("CallManager: Andrei calls", () => {
     const h = harness({ failSend: true, fillerDelayMs: 30 });
     const call = await h.begin();
     await h.manager.utterance(call.id, speech("Алло?"), "audio/wav");
-    assert.equal(h.phases().at(-1), "listening");
+    assert.equal(h.phases().at(-1), inMeetings() ? "speaking" : "listening");
     await pause(70);
-    assert.deepEqual(h.said(), ["Да, слушаю."]);
+    assert.deepEqual(h.said(), ["Да, слушаю.", ...(inMeetings() ? NOT_PASSED : [])]);
   });
 
   test("a reply that never comes expires, so the call does not stay in thinking", async () => {
@@ -2002,6 +2005,7 @@ describe("CallManager: the agent calls", () => {
     assert.deepEqual(h.saves().map((saved) => [saved.status, saved.transcript.length]), [
       ["ringing", 0],
       ["active", 0],
+      ...(inMeetings() ? [["active", 0]] : []),
       ["active", 1],
       ["active", 2],
       ["active", 3],

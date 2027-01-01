@@ -312,7 +312,7 @@ describe("supervisor", () => {
     assert.equal(app.store.recentMessages("alpha", 50).filter((m) => m.kind === "text" && m.role === "agent").length, 1);
   });
 
-  test("returning to a bird in a busy turn speaks only the answer to the new floor", async () => {
+  test("returning to a bird in a busy turn speaks only the answer to the new floor, the earlier one is in the chat", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
     const call = app.stub.start("alpha");
@@ -324,7 +324,7 @@ describe("supervisor", () => {
     call.floor = { ...call.floor, floorVersion: 3, revision: 3 };
     await app.supervisor.poll();
     assert.deepEqual(app.stub.interims, []);
-    assert.deepEqual(texts(app, "alpha"), []);
+    assert.deepEqual(texts(app, "alpha"), ["Stale answer."]);
     app.clock.advance(100);
     await app.stub.utterance(call.id, Buffer.from("New question."), "audio/wav");
     assert.equal(app.fake.steered.length, 1);
@@ -334,7 +334,7 @@ describe("supervisor", () => {
     await app.supervisor.poll();
     assert.deepEqual(app.stub.interims, []);
     assert.deepEqual(app.stub.replies, [{ callId: call.id, text: "New answer." }]);
-    assert.deepEqual(texts(app, "alpha"), ["New answer."]);
+    assert.deepEqual(texts(app, "alpha"), ["Stale answer.", "New answer."]);
   });
 
   test("failed super agent run: a notice, never an agent message", async () => {

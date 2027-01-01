@@ -14,10 +14,18 @@ How to keep it:
 
 ## Unreleased
 
+### Web and iPhone
+
+- Fixed: in a call every phrase reaches the bird you are talking to. A call moves only when you ask for a bird, a project or a server by name, or address one and say what you want; “давай”, “переведи” or a sentence about another bird no longer do anything to it.
+- Fixed: after a call each bird remembers its own part of it, also when one call went through several birds.
+- Fixed: an answer that comes after you hang up or move to another bird is in that bird’s chat.
+- Fixed: in a Russian call Crew says in Russian when your words did not get through.
+
 ### Server and agents
 
 - Fixed: when a sub-agent stops on a permission prompt or a question in T3 Code, its agent sees at once what is asked: the command, or the tool and its input, and the reason, or the question with its options. Until now it learned only that there was a prompt.
 - Sub-agents write long scripts to a file instead of nesting them in a command, so Claude Code's safety check stops them less often.
+
 ## 0.1.0 (73) - 2026-12-31
 
 ### Web and iPhone

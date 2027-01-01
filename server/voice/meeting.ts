@@ -101,7 +101,24 @@ export class Meetings {
 
   addressed(id: string, text: string): boolean {
     const room = this.rooms.get(id);
-    return !!room && !!this.route(room, text);
+    const route = room ? this.route(room, text) : null;
+    return !!room && !!route && "to" in route && !this.speaks(room, route.to);
+  }
+
+  private speaks(room: Room, to: SwitchTarget): boolean {
+    const now = room.floor.activeSpeaker;
+    if ("threadId" in to || now.handRaised) return false;
+    const server = "environment" in to && to.environment !== this.options.own ? to.environment : null;
+    const agentId = to.agentId ?? ("environment" in to ? this.options.directory.frontOf(to.environment)?.agentId : undefined);
+    return agentId === now.agentId && (server ?? "").toLowerCase() === (now.environment?.name ?? "").toLowerCase();
+  }
+
+  leaveWords(id: string, text: string): void {
+    const room = this.rooms.get(id);
+    if (!room?.active) return;
+    void this.dispatch(room, { type: "words", id: randomUUID(), text, first: false, language: this.calls.speechLanguage(id) }).catch(() => {
+      this.options.log("floor-words-lost", room.anchor, { callId: id, chars: text.length });
+    });
   }
 
   private publish(room: Room, patch: Partial<MeetingFloor>): void {
@@ -300,6 +317,7 @@ export class Meetings {
         member.indices.clear();
       }
       if (!this.has(room.id) || room.floor.pendingVersion !== version || (member && room.members.get(identity(seat)) !== member)) throw gone();
+      this.calls.passDraft(room.id);
       const report = room.floor.participants.some((p) => same(p, seat) && p.handRaised);
       const next: RoomSeat = { ...copySeat(member?.port.seat ?? seat), state: "here", leftAt: null, handRaised: false, handOrder: undefined };
       const rest = room.floor.participants.filter((p) => !same(p, seat)).map(quiet);
@@ -344,7 +362,7 @@ export class Meetings {
     return room.active ? room.active.port.request(room.floor.floorVersion, words) : this.calls.address(room.id, words);
   }
 
-  async words(id: string, piece: { text: string; utteranceId?: string; version?: number; typed?: string; heardAt: number; heardTextAt: number }, language: string | null): Promise<boolean> {
+  async words(id: string, piece: { text: string; utteranceId?: string; version?: number; refused?: string; typed?: string; heardAt: number; heardTextAt: number }, language: string | null): Promise<boolean> {
     const room = this.rooms.get(id);
     if (!room) return false;
     const key = piece.utteranceId ?? randomUUID();
@@ -363,14 +381,19 @@ export class Meetings {
         if (!this.has(id) || piece.version !== room.floor.floorVersion) throw gone();
         route = this.route(room, piece.text);
       }
-      if (route) {
-        if ("error" in route) throw new UserError(route.error, 409);
+      if (route && "error" in route) piece.refused = route.error;
+      else if (route && !this.speaks(room, route.to)) {
         this.options.log("floor-command", room.anchor, { callId: id, utteranceId: key, sttMs: piece.heardTextAt - piece.heardAt });
-        await this.switch(id, route.to, route.question, key);
-        return true;
+        try {
+          await this.switch(id, route.to, route.question, key);
+          return true;
+        } catch (error) {
+          if (!(error instanceof UserError) || !this.has(id) || piece.version !== room.floor.floorVersion) throw error;
+          piece.refused = error.message;
+        }
       }
       if (!room.active) return false;
-      await this.dispatch(room, { type: "words", id: key, text: piece.text, first: false, language });
+      await this.dispatch(room, { type: "words", id: key, text: piece.text, first: false, language, ...(piece.refused ? { refused: piece.refused } : {}) });
     } catch (error) {
       this.calls.quietInput(id, key);
       if (this.has(id) && room.floor.floorVersion === piece.version && !this.calls.hearingNow(id)) this.signal(id, "quiet");

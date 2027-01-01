@@ -400,8 +400,8 @@ export class Actions {
     }
   }
 
-  saveCall(call: CallView): void {
-    const body = {
+  private callBody(call: CallView): Record<string, unknown> {
+    return {
       callId: call.id,
       direction: call.direction,
       status: call.status,
@@ -416,6 +416,9 @@ export class Actions {
       ...(call.room ? { room: call.room } : {}),
       ...(call.notice ? { notice: true } : {}),
     };
+  }
+
+  private postCall(call: CallView, body: Record<string, unknown>): void {
     const known = this.callMessages.get(call.id) ?? this.deps.store.findCall(call.id)?.id;
     if (known) {
       this.deps.chat.update(known, body);
@@ -423,6 +426,16 @@ export class Actions {
       const message = this.deps.chat.post(call.agentId, call.direction === "in" ? "andrei" : "agent", "call", body);
       this.callMessages.set(call.id, message.id);
     }
+  }
+
+  savePart(call: CallView): void {
+    const { floor: _floor, ...body } = this.callBody(call);
+    this.postCall(call, { ...body, status: "ended", endedAt: call.endedAt ?? this.deps.clock().toISOString() });
+    this.deps.onChange(call.agentId);
+  }
+
+  saveCall(call: CallView): void {
+    this.postCall(call, this.callBody(call));
     if (call.direction === "in" && call.status === "active") this.deps.agents.noteAndrei(call.agentId, false);
     this.deps.broadcast({ t: "call", call });
     this.deps.onChange(call.agentId);
