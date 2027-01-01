@@ -29,7 +29,7 @@ type Words = Extract<GuestRequest, { type: "words" }>;
 type Member = { port: Port; version: number; indices: Map<number, number> };
 type Room = {
   id: string; anchor: string; floor: MeetingFloor; members: Map<string, Member>; active?: Member;
-  refreshed: number; discovery?: Promise<void>; pending?: Promise<void>; epoch: number; hands: number; roster: Speaker[]; utterances: Set<string>; tasks: Map<string, { bird: string; id: string; text: string }>;
+  refreshed: number; askedFrom?: number; discovery?: Promise<void>; pending?: Promise<void>; epoch: number; hands: number; roster: Speaker[]; utterances: Set<string>; tasks: Map<string, { bird: string; id: string; text: string }>;
 };
 type Guest = {
   id: string;
@@ -302,6 +302,7 @@ export class Meetings {
       throw new UserError(seat.name + " is already speaking.", 409);
     }
     const version = ++room.epoch;
+    room.askedFrom = undefined;
     this.publish(room, { pendingSpeaker: seat, pendingVersion: version });
     const previous = room.active;
     const raised = room.floor.participants.find((p) => same(p, seat) && p.handRaised);
@@ -385,7 +386,9 @@ export class Meetings {
       else if (route && !this.speaks(room, route.to)) {
         this.options.log("floor-command", room.anchor, { callId: id, utteranceId: key, sttMs: piece.heardTextAt - piece.heardAt });
         try {
+          const from = room.floor.floorVersion;
           await this.switch(id, route.to, route.question, key);
+          room.askedFrom = from;
           return true;
         } catch (error) {
           if (!(error instanceof UserError) || !this.has(id) || piece.version !== room.floor.floorVersion) throw error;
@@ -407,9 +410,14 @@ export class Meetings {
     return room && version !== undefined && version === room.floor.pendingVersion ? room.pending?.catch(() => {}) : undefined;
   }
 
+  followsMove(id: string, version: unknown): boolean {
+    const room = this.rooms.get(id);
+    return room?.askedFrom !== undefined && version === room.askedFrom;
+  }
+
   stale(id: string, version: unknown, stream: string): boolean {
     const room = this.rooms.get(id);
-    if (!room || version === room.floor.floorVersion || (version === undefined && room.floor.floorVersion === 1)) return false;
+    if (!room || version === room.floor.floorVersion || this.followsMove(id, version) || (version === undefined && room.floor.floorVersion === 1)) return false;
     this.calls.quietInput(id, stream);
     this.calls.floorError(id, "The speaker changed. Please repeat your request.");
     return true;

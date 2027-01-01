@@ -848,7 +848,7 @@ export class CallManager {
   }
 
   private finishStream(live: Live, streamId: string, stream: Stream, epoch: number): void {
-    if (live.view.floor && live.view.floor.floorVersion !== stream.version) {
+    if (live.view.floor && live.view.floor.floorVersion !== stream.version && !this.meeting?.followsMove(live.view.id, stream.version)) {
       this.dropStream(live, streamId);
       if (live.speechEpoch === epoch) this.release(live);
       return;
@@ -884,7 +884,7 @@ export class CallManager {
   streamAudio(callId: string, streamId: string, pcm: Buffer, version?: number): void {
     const live = this.route(callId, true);
     if (!live || live.view.status !== "active" || !streamId || live.received?.has(streamId)) return;
-    if (live.view.floor && version !== undefined && version !== live.view.floor.floorVersion && version !== live.view.floor.pendingVersion) return;
+    if (live.view.floor && version !== undefined && version !== live.view.floor.floorVersion && version !== live.view.floor.pendingVersion && !this.meeting?.followsMove(live.view.id, version)) return;
     if (!live.hearing && live.goneStream === streamId) this.hearing(callId, streamId);
     const before = live.stream !== null && live.stream !== streamId ? live.streams.get(live.stream) : undefined;
     if (before) this.finishStream(live, live.stream!, before, live.speechEpoch - 1);
@@ -1683,6 +1683,7 @@ export class CallManager {
     const outcome = await transcribed;
     const heardTextAt = Date.now();
     const again = live.hearing && live.speechEpoch !== epoch;
+    if (this.meeting?.followsMove(live.view.id, version)) version = live.view.floor?.floorVersion;
     if (live.view.floor && live.view.floor.floorVersion !== version) {
       if (!again) this.quietInput(live.view.id);
       if (outcome.heard && meaningful(outcome.heard.text)) this.floorError(live.view.id, "The speaker changed. Please repeat your request.");

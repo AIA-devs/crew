@@ -38,8 +38,8 @@ async function oneServer(t: TestContext) {
   const { id } = await waitFor(() => frames.find((frame) => frame.t === "call" && frame.call.floor)?.call as CallView | undefined);
   const floor = () => calls.get(id)!.floor!;
   let made = 0;
-  const speak = (text: string) => {
-    send({ t: "call.utterance", callId: id, stream: `phrase-${(made += 1)}`, floorVersion: floor().floorVersion });
+  const speak = (text: string, floorVersion = floor().floorVersion) => {
+    send({ t: "call.utterance", callId: id, stream: `phrase-${(made += 1)}`, floorVersion });
     socket.send(Buffer.from(`FAKE:${text}`));
   };
   const press = async (agentId: Bird) => {
@@ -107,6 +107,19 @@ test("a call that went through two birds: each keeps its own part of it in its c
   assert.doesNotMatch(second, /альфы/);
   assert.equal(app.store.recentMessages("beta", 50).filter((message) => message.kind === "call").length, 1);
   assert.equal(app.store.recentMessages("beta", 50).find((message) => message.kind === "call")!.body.status, "ended");
+});
+
+test("he asks for another bird and goes on talking: what he said next goes to that bird, without a request to repeat", async (t) => {
+  const { app, speak, messages, floor } = await oneServer(t);
+  const from = floor().floorVersion;
+  speak("Переключи меня на Бету.");
+  speak("Как там сборка 401?");
+  await waitFor(() => messages("beta").includes("сборка 401"));
+  assert.equal(floor().activeSpeaker.agentId, "beta");
+  speak("И тесты 402 тоже.", from);
+  await waitFor(() => messages("beta").includes("тесты 402"));
+  assert.doesNotMatch(messages("alpha"), /401|402/);
+  assert.deepEqual(app.store.eventsOfKinds(["floor-error"], 10), []);
 });
 
 test("a phrase he had not finished goes to the bird he said it to, when he switches and when he hangs up", async (t) => {
