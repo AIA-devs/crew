@@ -14,6 +14,8 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (74) - 2027-01-01
+
 ### Web and iPhone
 
 - Fixed: in a call every phrase reaches the bird you are talking to. A call moves only when you ask for a bird, a project or a server by name, or address one and say what you want; “давай”, “переведи” or a sentence about another bird no longer do anything to it.
