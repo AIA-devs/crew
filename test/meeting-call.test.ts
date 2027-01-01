@@ -33,7 +33,10 @@ async function oneServer(t: TestContext) {
     t.after(() => socket.terminate());
     const frames: any[] = [];
     socket.on("message", (chunk, binary) => {
-      if (!binary) frames.push(JSON.parse(chunk.toString()));
+      if (binary) return;
+      const frame = JSON.parse(chunk.toString());
+      frames.push(frame);
+      if (frame.t === "ping") socket.send(JSON.stringify({ t: "pong" }));
     });
     await waitFor(() => frames.some((frame) => frame.t === "snapshot"));
     const send = (frame: object) => socket.send(JSON.stringify(frame));
@@ -200,6 +203,19 @@ test("the connection breaks in the middle of a phrase: the bird gets all of it, 
   late.phrase(id, "four", "запись 505");
   await waitFor(() => whole("Живая фраза 505.") === 1);
   assert.deepEqual(app.store.eventsOfKinds(["floor-error"], 10), []);
+});
+
+test("Crew had already sent the first part of a stalled phrase when the connection broke: the rest still arrives", async (t) => {
+  const { app, id, connect, socket, send, live, messages } = await oneServer(t);
+  send({ t: "call.hearing", callId: id, stream: "stalled" });
+  live(id, "stalled", "Первая часть 551");
+  await waitFor(() => messages("alpha").includes("Первая часть 551"), 8000);
+  socket.terminate();
+  await waitFor(() => app.hub.callSocket(id) === null);
+  const back = await connect();
+  back.send({ t: "call.accept", callId: id, meeting: true });
+  back.phrase(id, "stalled", "Первая часть 551 и вторая 552.");
+  await waitFor(() => messages("alpha").includes("и вторая 552."));
 });
 
 test("he taps another bird while he still speaks to the first: the phrase goes to the first, and its answer to that chat", async (t) => {

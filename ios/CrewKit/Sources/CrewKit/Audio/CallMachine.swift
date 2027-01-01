@@ -47,6 +47,7 @@ public struct CallMachine: Sendable {
     private var seenLines: Int = 0
     private var spokenAudio: Int = 0
     var buffered: [Phrase] = []
+    var overflowed = false
     private var stream: String?
     private var speechFloor: Int?
     var meetingVersion: Int?
@@ -287,7 +288,10 @@ public struct CallMachine: Sendable {
             $0.greetingOpen = false
             $0.buffered.append(Phrase(wav: wav, stream: stream, sound: sound, floorVersion: $0.speechFloor ?? $0.meetingVersion))
             $0.speechFloor = nil
-            if $0.buffered.count > CallMachine.maxQueued { $0.buffered.removeFirst() }
+            if $0.buffered.count > CallMachine.maxQueued {
+                $0.buffered.removeFirst()
+                $0.overflowed = true
+            }
             $0.flushUtterances(now: now)
         }
     }
@@ -586,8 +590,12 @@ public struct CallMachine: Sendable {
     }
 
     mutating func flushUtterances(now: Date) {
-        if let callId = session?.callId, answering != callId {
-            while let first = buffered.first, connected {
+        if let callId = session?.callId, answering != callId, connected, !(dropped && awaitingSnapshot) {
+            if overflowed {
+                overflowed = false
+                effects.append(.toast("Some of what you said offline was not sent. Please say it again."))
+            }
+            while let first = buffered.first {
                 if let version = first.floorVersion {
                     send(.meetingUtterance(callId: callId, stream: first.stream ?? ClientID.make(), floorVersion: version, sound: first.sound), first.wav)
                 } else {
@@ -798,6 +806,7 @@ public struct CallMachine: Sendable {
         effects.append(.closeMic)
         effects.append(.stopPlayback)
         buffered = []
+        overflowed = false
         speechFloor = nil
         meetingVersion = nil
         speakers = [:]

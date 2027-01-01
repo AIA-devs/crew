@@ -96,6 +96,30 @@ final class MeetingFloorTests: CallTransferCase {
         XCTAssertEqual(toasts(partly), ["The call dropped. Some of what you said was not sent. Please say it again."])
     }
 
+    func testWhatHeSaysWhileTheAppComesBackWaitsUntilItKnowsWhetherTheCallGoesOn() {
+        for goesOn in [true, false] {
+            var machine = talking()
+            _ = machine.receive(.call(floorCall(1)), now: at(1))
+            _ = machine.connection(.offline)
+            let wav: Data = Wav.encode([Float](repeating: 0.2, count: 160))
+            for _ in 1...7 { _ = machine.utterance(wav, now: at(2)) }
+            _ = machine.connection(.open)
+            XCTAssertEqual(calls(machine.utterance(wav, now: at(3))), [])
+            let effects = machine.receive(.snapshot(agents: crew, messages: ["rvn": [callMessage(call(status: goesOn ? .active : .ended))]]), now: at(4))
+            let sent = calls(effects)
+            if goesOn {
+                XCTAssertEqual(sent.first, .callAccept(callId: "c7"))
+                XCTAssertEqual(sent.count, 7)
+                XCTAssertEqual(toasts(effects), ["Some of what you said offline was not sent. Please say it again."])
+                XCTAssertEqual(calls(machine.utterance(Data([9]), now: at(5))).count, 1)
+            } else {
+                XCTAssertEqual(sent, [])
+                XCTAssertEqual(voices(effects).flatMap(\.keys), ["rvn"])
+                XCTAssertEqual(toasts(effects), ["The call dropped. Some of what you said was not sent. Please say it again."])
+            }
+        }
+    }
+
     private func voices(_ effects: [CallEffect]) -> [[String: Data]] {
         effects.compactMap { if case .sendVoice(let agentId, _, let data) = $0 { return [agentId: data] }; return nil }
     }

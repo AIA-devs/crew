@@ -890,7 +890,7 @@ export class WsServer {
         if (bytes) {
           const elsewhere = this.heldElsewhere(callId, socket);
           this.bind(callId, socket);
-          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav", str(frame.stream) || null, readSound(frame.sound), { version, elsewhere });
+          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav", str(frame.stream) || null, readSound(frame.sound), { version: version ?? (this.deps.meeting?.has(callId) ? 1 : undefined), elsewhere });
         }
         return;
       }

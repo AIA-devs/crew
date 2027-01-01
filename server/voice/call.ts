@@ -936,6 +936,8 @@ export class CallManager {
     if (!live.view.floor) return;
     live.announced = new Set();
     for (const streamId of [...live.streams.keys()]) this.forgetStream(live, streamId);
+    live.short.clear();
+    if (live.hearing) this.setTimer(live, "gone", SPEECH_GONE_MS, () => this.speechGone(live));
   }
 
   private forgetStream(live: Live, streamId: string): void {

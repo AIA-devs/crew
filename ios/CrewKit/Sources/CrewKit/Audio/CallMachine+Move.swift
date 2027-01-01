@@ -35,7 +35,7 @@ extension CallMachine {
     }
 
     func offlineWords(agentId: String) -> OfflineWords {
-        var words = OfflineWords()
+        var words = OfflineWords(unsent: overflowed)
         var groups: [(agentId: String, wavs: [Data])] = []
         for phrase in buffered {
             let seat: RoomSeat? = phrase.floorVersion.flatMap { speakers[$0] }
