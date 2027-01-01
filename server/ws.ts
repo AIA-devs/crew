@@ -204,6 +204,7 @@ const ONLINE_WAIT_MS = 1500;
 
 export const COMPRESS_FROM = 1024;
 
+const FROM_ANY_SOCKET = new Set(["call.accept", "call.end"]);
 const BINARY_FRAMES = new Set(["voice.message", "call.utterance", "call.stream"]);
 
 const APP_DIAG_LIMIT = 600;
@@ -733,7 +734,8 @@ export class WsServer {
     const agentId = str(frame.agentId);
     const callId = str(frame.callId);
     if (callId && this.deps.meeting?.guest(callId)) return;
-    if (this.deps.meeting?.has(callId) && frame.t !== "call.accept" && str(frame.t).startsWith("call.") && this.deps.hub.callSockets.get(callId) !== socket) return;
+    const holder = this.deps.meeting?.has(callId) ? this.deps.hub.callSockets.get(callId) : null;
+    if (holder && holder !== socket && str(frame.t).startsWith("call.") && !FROM_ANY_SOCKET.has(str(frame.t))) return;
     if (ACKED_FRAMES.has(str(frame.t))) {
       await this.intake(socket, frame, bytes);
       return;

@@ -19,6 +19,7 @@ How to keep it:
 - Fixed: in a call every phrase reaches the bird you are talking to. A call moves only when you ask for a bird, a project or a server by name, or address one and say what you want; “давай”, “переведи” or a sentence about another bird no longer do anything to it.
 - Fixed: after a call each bird remembers its own part of it, also when one call went through several birds.
 - Fixed: an answer that comes after you hang up or move to another bird is in that bird’s chat.
+- Fixed: you can hang up from another device, and a hang-up while the connection is down ends the call as soon as it is back.
 - Fixed: in a Russian call Crew says in Russian when your words did not get through.
 
 ### Server and agents

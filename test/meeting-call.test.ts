@@ -23,14 +23,17 @@ async function oneServer(t: TestContext) {
   await app.listen();
   const threads = await boot(app);
   const calls = app.calls as CallManager;
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
-  t.after(() => socket.terminate());
-  const frames: any[] = [];
-  socket.on("message", (chunk, binary) => {
-    if (!binary) frames.push(JSON.parse(chunk.toString()));
-  });
-  await waitFor(() => frames.some((frame) => frame.t === "snapshot"));
-  const send = (frame: object) => socket.send(JSON.stringify(frame));
+  const connect = async () => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    t.after(() => socket.terminate());
+    const frames: any[] = [];
+    socket.on("message", (chunk, binary) => {
+      if (!binary) frames.push(JSON.parse(chunk.toString()));
+    });
+    await waitFor(() => frames.some((frame) => frame.t === "snapshot"));
+    return { socket, frames, send: (frame: object) => socket.send(JSON.stringify(frame)) };
+  };
+  const { socket, frames, send } = await connect();
   send({ t: "call.start", agentId: "alpha", meeting: true, clientId: "start" });
   const { id } = await waitFor(() => frames.find((frame) => frame.t === "call" && frame.call.floor)?.call as CallView | undefined);
   const floor = () => calls.get(id)!.floor!;
@@ -51,7 +54,7 @@ async function oneServer(t: TestContext) {
     const message = row(bird);
     return message ? renderChatLine(message, (iso) => iso, new Set()) : null;
   };
-  return { app, calls, threads, id, floor, frames, speak, press, messages, part, remembered, send };
+  return { app, calls, threads, id, floor, frames, speak, press, messages, part, remembered, send, connect, socket };
 }
 
 test("one bird on the line: every ordinary phrase reaches it whole, also one that names another bird, and nobody asks him to repeat", async (t) => {
@@ -122,4 +125,21 @@ test("a phrase he had not finished goes to the bird he said it to, when he switc
   assert.doesNotMatch(messages("beta"), /301/);
   assert.ok(part("alpha").some((text) => text.includes("301")));
   assert.ok(part("beta").some((text) => text.includes("302")));
+});
+
+test("he can hang up from another device, and what he says or ends right after his connection came back counts", async (t) => {
+  const { calls, id, connect, socket, send, frames, messages } = await oneServer(t);
+  const other = await connect();
+  other.send({ t: "call.end", callId: id });
+  await waitFor(() => calls.get(id)?.status === "ended");
+  send({ t: "call.start", agentId: "alpha", meeting: true, clientId: "again" });
+  const again = await waitFor(() => frames.find((frame) => frame.t === "call" && frame.call.floor && frame.call.id !== id)?.call.id as string | undefined);
+  socket.close();
+  await waitFor(() => calls.quiet("alpha") === false && socket.readyState === WebSocket.CLOSED);
+  const back = await connect();
+  back.send({ t: "call.utterance", callId: again, stream: "back", floorVersion: 1 });
+  back.socket.send(Buffer.from("FAKE:Сказано сразу после обрыва."));
+  await waitFor(() => messages("alpha").includes("сразу после обрыва"));
+  back.send({ t: "call.end", callId: again });
+  await waitFor(() => calls.get(again)?.status === "ended");
 });

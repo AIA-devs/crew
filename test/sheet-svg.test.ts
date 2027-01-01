@@ -172,6 +172,13 @@ describe("the SVG a layer may hold", () => {
     });
   }
 
+  test("a dash made of thousands of digits is refused at once", () => {
+    const fragment = `<line stroke-dasharray="${"1".repeat(16_000)}!"/>`;
+    const started = performance.now();
+    assert.equal(checkSvg(fragment).ok, false);
+    assert.ok(performance.now() - started < 100);
+  });
+
   for (const [name, fragment, limit] of LIMITED) {
     test(`refuses ${name} as over the ${limit} limit`, () => {
       assert.deepEqual(checkSvg(fragment), { ok: false, limit });
