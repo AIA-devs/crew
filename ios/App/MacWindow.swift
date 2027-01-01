@@ -147,6 +147,20 @@ final class MacRouter {
         openFile(.workspace)
     }
 
+    func beforeServerChange(_ action: @escaping @MainActor () -> Void) {
+        files.leave(.close) { [weak self] in
+            guard let self else { return }
+            self.files.clear()
+            self.filesShown = false
+            if self.pageUnderFiles { self.setInfo(true) }
+            self.pageUnderFiles = false
+            self.pageAgent = nil
+            self.kept = []
+            self.select(nil)
+            action()
+        }
+    }
+
     func closeFiles() {
         files.leave(.close) { [weak self] in
             guard let self else { return }
@@ -311,24 +325,12 @@ struct MacSplitView: View {
         case .info(let agentId):
             AgentPanelView(agentId: agentId)
                 .id(agentId)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    MacCallStrip()
-                }
         case .inbox:
             InboxView(path: choosing)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    MacCallStrip()
-                }
         case .flock:
             FlockView(openChat: { (agentId: String) in path = [.chat(agentId)] })
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    MacCallStrip()
-                }
         case nil:
             MacEmptyDetail()
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    MacCallStrip()
-                }
         }
     }
 
@@ -476,27 +478,38 @@ struct MacCallPane: ViewModifier {
     func body(content: Content) -> some View {
         let calls: CallController = model.calls
         content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                MacCallStrip().macTrailPadding()
+            }
             .accessibilityHidden(calls.coversScreen)
             .overlay {
                 CallOverlay()
                     .macTrailPadding()
             }
             .onChange(of: path.first) { _, route in
-                if let agentId = shown, route != CrewRoute.chat(agentId) {
+                guard let session = calls.session else { return }
+                if route != .chat(session.agentId) || calls.line.socket != model.serverURL {
                     calls.minimize()
                 }
             }
-            .onChange(of: shown, initial: true) { _, agentId in
-                if let agentId, path.first != CrewRoute.chat(agentId) {
-                    path = [.chat(agentId)]
+            .onChange(of: calls.session != nil, initial: true) { _, active in
+                if active, let session = calls.session, calls.line.socket == model.serverURL,
+                   path.first?.chatId == nil, model.state.agent(session.agentId) != nil {
+                    path = [.chat(session.agentId)]
                 }
             }
     }
+}
 
-    private var shown: String? {
-        let calls: CallController = model.calls
-        guard let session = calls.session, !calls.minimized else { return nil }
-        return session.agentId
+struct MacCallPageButton: View {
+    @Environment(MacRouter.self) private var router
+
+    var body: some View {
+        if router.selectedChat != nil && !router.showInfo {
+            MeetingButton(icon: "sidebar.right", label: "Show the agent page", fill: .clear) {
+                router.toggleInfo()
+            }
+        }
     }
 }
 

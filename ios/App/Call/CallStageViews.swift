@@ -34,6 +34,9 @@ struct CallStageTop: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
+            #if targetEnvironment(macCatalyst)
+            MacCallPageButton()
+            #endif
             Text(layout.countText)
                 .font(.system(size: 12))
                 .monospacedDigit()

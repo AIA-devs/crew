@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
+import { providerModels, safeModelId } from "./accounts.ts";
 import type { Actions, QuestionInput } from "./actions.ts";
 import type { Agents } from "./agents.ts";
 import { errorText, UserError } from "./errors.ts";
@@ -14,7 +15,7 @@ import type { Sleep } from "./sleep.ts";
 import type { DeviceRow, EventRow, Store, SubRow } from "./store.ts";
 import { type NotifyOutcome, type StartResult, steeredSubText, type Subagents } from "./subagents.ts";
 import { type Tool, toolSummary, toolText } from "./toolMessages.ts";
-import { agendaLine, attachedSuffix, DEFAULT_MODEL, renderChatLine } from "./agents.ts";
+import { agendaLine, attachedSuffix, DEFAULT_MODEL, MODEL_SLUGS, renderChatLine } from "./agents.ts";
 import { ownerName, reservedSender } from "./protocol.ts";
 import type { Supervisor } from "./supervisor.ts";
 import type { TempFolders } from "./tempFolders.ts";
@@ -439,10 +440,8 @@ export class Api {
       },
       "sub/done": (agentId, body) => this.closeSub(agentId, body, "done"),
       "sub/stop": (agentId, body) => this.closeSub(agentId, body, "stopped"),
-      model: (agentId, body) => {
-        const slug = deps.agents.setModel(agentId, str(body.model));
-        return { text: `model from your next message on: ${slug}`, model: slug };
-      },
+      model: (agentId, body, threadId) => this.selfSettings(agentId, threadId, "model", body),
+      voice: (agentId, body, threadId) => this.selfSettings(agentId, threadId, "voiceId", body),
       reset: (agentId, body) => {
         const reason = str(body.reason).trim();
         if (!reason) throw new UserError("--reason is required");
@@ -467,11 +466,12 @@ export class Api {
         const done = await this.deps.transfers.transfer(agentId, { target: body.target, thread: body.thread, note: body.note });
         return { text: done.text, callId: done.callId, to: done.to };
       },
-      directory: async (_agentId, body) => {
+      directory: async (agentId, body) => {
         if (!this.deps.directory) throw new UserError("the directory is not available", 503);
         if (body.server !== undefined && body.server !== null && typeof body.server !== "string") throw new UserError(TRANSFER_TEXT.directoryUsage);
         const report = await this.deps.directory.report(typeof body.server === "string" && body.server.trim() ? body.server : null);
-        return { text: report.text, servers: report.servers };
+        const route = this.deps.meeting?.guestRoute(agentId);
+        return { text: route ? route + "\n" + report.text : report.text, servers: report.servers };
       },
       project: async (agentId, body) => {
         if (!this.deps.projects) throw new UserError("projects are not managed here", 503);
@@ -587,7 +587,7 @@ export class Api {
       `Thread: ${row.current_thread_id ?? "-"}${instance ? ` · on ${instance}` : ""}${deps.agents.ownChainLine(agentId, "agent")}`,
       `Open questions: ${questions.length}`,
       ...questions.map((q) => `  ${q.body.questionId} «${short(String(q.body.task ?? ""), 60)}»: ${short(String(q.body.question ?? ""), 120)}`),
-      `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished; new ones and bg jobs start on ${deps.subs.defaultProvider(agentId)}${deps.agents.ownChainLine(agentId, "sub")}`,
+      `Sub-agents: ${active.length} open (${deps.subs.runningCount(agentId)} running), ${subs.length - active.length} finished; ${deps.subs.startStatus(agentId)}${deps.agents.ownChainLine(agentId, "sub")}`,
       ...subs.map((sub) => `  ${this.subLine(sub)}`),
       `To discuss with ${ownerName()}: ${agenda.length}`,
       ...agenda.map((item) => `  ${agendaLine(item)}`),
@@ -597,6 +597,58 @@ export class Api {
       `Context refresh: ${refresh}`,
     ];
     return { text: lines.join("\n"), status: view.status, model: view.model, contextTokens: tokens, openQuestions: questions.map((q) => q.body.questionId), subagents: subs.map((sub) => this.subJson(sub)), agenda: agenda.map((item) => `a${item.id}`), schedules: orderSchedules(deps.store.schedules(agentId)).map((row) => itemId(row)), sleep };
+  }
+
+  private async selfSettings(agentId: string, threadId: string, field: "model" | "voiceId", body: Body): Promise<Result> {
+    const { agents, t3 } = this.deps;
+    const catalog = field === "model" && agents.has(agentId) && agents.isCodex(agentId)
+      ? await providerModels(t3) : undefined;
+    const row = agents.row(agentId);
+    if (!agents.has(agentId) || row.current_thread_id !== threadId || row.stale) throw new UserError("Only the current agent thread may use these settings.", 403);
+    let thread;
+    try {
+      thread = t3.thread(threadId);
+    } catch {
+      throw new UserError("Crew could not verify the current thread. Try again.", 503);
+    }
+    if (!thread || threadGone(thread)) throw new UserError("The current thread is unavailable.", 409);
+    if (Object.keys(body).some((key) => key !== field)) throw new UserError("Only your own selection can be changed here.");
+    const allowSelfChanges = agents.allowSelfChanges(agentId);
+    const access = allowSelfChanges ? "You have permission to change your own settings." : "Only the owner can make changes. The owner can grant access in Subscriptions.";
+    if (Object.hasOwn(body, field)) {
+      if (!allowSelfChanges) throw new UserError(access, 403);
+      const value = body[field];
+      if (typeof value !== "string" || !value) throw new UserError("Choose a value from the list.");
+      if (field === "model") {
+        const model = agents.setModel(agentId, value, catalog);
+        return { text: `model from your next message on: ${model}`, model };
+      }
+      agents.setVoice(agentId, value);
+      return { text: `Selected voice ${value} for new speech.`, voiceId: value };
+    }
+    if (field === "model") {
+      const current = safeModelId(thread.selection?.model || thread.model);
+      const linked = Boolean(agents.config(agentId).sourceThreadId);
+      const model = linked ? null : safeModelId(agents.modelFor(agentId));
+      const choices = agents.modelChoices(agentId, catalog);
+      const commands = choices.map(slug => {
+        const alias = Object.keys(MODEL_SLUGS).find(key => MODEL_SLUGS[key] === slug);
+        return alias ? `crew model ${alias} · ${slug}` : `crew model ${slug}`;
+      });
+      const text = [
+        `Thread model · ${current ?? "unavailable"}`,
+        linked ? "The linked copy keeps its T3 model." : `Next turn · ${model ?? "unavailable"}`,
+        access,
+        ...(commands.length ? commands : ["No model choices available for this thread."]),
+      ];
+      return { text: text.join("\n"), current, model, choices, allowSelfChanges };
+    }
+    const choices = agents.voices.map(({ id, name }) => ({ id, name }));
+    const selected = agents.voiceId(agentId, row);
+    const voiceId = choices.some(({ id }) => id === selected) ? selected : null;
+    const commands = choices.map(({ id, name }) => `crew voice ${id} · ${name}`);
+    const text = [`Selected voice · ${voiceId ?? "unavailable"}`, access, ...(commands.length ? commands : ["No voices available."])];
+    return { text: text.join("\n"), voiceId, choices, allowSelfChanges };
   }
 
   private present(agentId: string, threadId: string, command: "draw" | "demo", body: Body): Promise<Result> {
@@ -614,7 +666,7 @@ export class Api {
       if (!threadId) return sendJson(res, 403, { ok: false, error: "X-Crew-Thread is missing (T3CODE_THREAD_ID not set)" });
       const agentId = this.deps.agents.agentForThread(threadId);
       if (!agentId) return sendJson(res, 403, { ok: false, error: `thread ${threadId} is not a Crew super agent` });
-      const handler = this.cliHandlers[command];
+      const handler = Object.hasOwn(this.cliHandlers, command) ? this.cliHandlers[command] : null;
       if (!handler) return sendJson(res, 404, { ok: false, error: `unknown command ${command}` });
       if (req.method !== "POST" && req.method !== "GET") return sendJson(res, 405, { ok: false, error: "use POST" });
       const body = req.method === "POST" ? await readBody(req) : {};

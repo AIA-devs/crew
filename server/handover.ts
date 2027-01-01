@@ -117,9 +117,11 @@ function isLimitStep(text: string): boolean {
   return /\b(?:hit|reached) your (?:[\w-]+ )*limit\b/i.test(text) && text.trim().length <= 600;
 }
 
-export function unanswered(t3: T3, threadId: string, from: number, given: (runId: string) => string | null): string[] {
-  const texts = t3
-    .runs(threadId, from - 1)
+export function unanswered(t3: T3, threadId: string, from: number, given: (runId: string) => string | null, provider?: string | null): string[] {
+  const runs = t3.runs(threadId, from - 1);
+  const boundary = provider ? runs.findLastIndex(run => run.status !== "queued" && run.status !== "cancelled" &&
+    t3.ranOn?.(threadId, run.runId) !== provider) : -1;
+  const texts = runs.slice(boundary + 1)
     .filter((run) => loginLost(t3, run))
     .flatMap((run) => {
       const inputs = (t3.userInputs?.(threadId, run.runId) ?? []).map((message) => message.text);

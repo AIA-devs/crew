@@ -10,7 +10,7 @@ import { OncePer } from "./oncePer.ts";
 import { accountTitle, type Fallback, limitSwitchText, type LimitMove, movedResumeText } from "./fallback.ts";
 import { wordsBeforeTools } from "./handover.ts";
 import { buildInbox, type InboxItem, type InboxPrompt } from "./inbox.ts";
-import { isLimitText, type LimitAccount, type LimitPause, type Limits, limitCallText, limitHit, LIMIT_MOVED_CALL_TEXT, LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT, RESUME_STUCK_MS } from "./limits.ts";
+import { CODEX_RESUME_LINE, isLimitText, type LimitAccount, type LimitPause, type Limits, limitCallText, limitHit, LIMIT_MOVED_CALL_TEXT, LIMIT_RESUME_AGENT_TEXT, LIMIT_RESUME_TEXT, RESUME_STUCK_MS } from "./limits.ts";
 import { isLoginText, LOGIN_RESUME_LINE, type LoginEntry, loginLost, type Logins } from "./logins.ts";
 import type { OwnedPullRequest } from "./prs.ts";
 import { type ScheduleItem, scheduleViews } from "./schedules.ts";
@@ -18,7 +18,7 @@ import { homeDisplay } from "./serverFiles.ts";
 import type { OutboxRow, Store, SubRow } from "./store.ts";
 import type { ModelSelection, T3, T3Answer, T3Limit, T3Message, T3Run, T3SentText } from "./t3/types.ts";
 import { aboveSilent, asksSomething, clipLinked, EVENT_SOURCES, isSilent, ownerName, parseTopic, quoteReserved, sentKey, sentParts, silence, splitHangup, stripControl, turnReport, withFinal } from "./protocol.ts";
-import { CLAUDE_DRIVER, COMPACT_TEXT, currentRun, emptyRun, HARNESS_TAG, isTerminal, threadGone, waitsOnPrompt } from "./t3/types.ts";
+import { CLAUDE_DRIVER, COMPACT_TEXT, currentRun, emptyRun, HARNESS_TAG, isTerminal, T3ReadError, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { TEXT } from "./texts.ts";
 import type { CallView, RunTimes } from "./voice/call.ts";
 import { finishedSentences } from "./voice/provider.ts";
@@ -1018,7 +1018,22 @@ export class Supervisor {
     }
   }
 
+  private runInstance(threadId: string, run: T3Run): string | null {
+    try {
+      return this.deps.t3.ranOn?.(threadId, run.runId) ?? null;
+    } catch {
+      throw new T3ReadError("Could not read the run's provider.");
+    }
+  }
+
   private async handleAgentRunBody(agentId: string, threadId: string, run: T3Run, source: string): Promise<void> {
+    const instance = this.runInstance(threadId, run);
+    if (this.deps.agents.config(agentId).sourceThreadId && run.status !== "cancelled") {
+      const previous = this.deps.limits?.get(threadId);
+      if (previous && run.ordinal > previous.ordinal && previous.provider !== instance) {
+        this.deps.limits?.clear(threadId, "linked provider changed");
+      }
+    }
     const store = this.deps.store;
     const send = store.send(run.runId);
     const messages = this.deps.t3.messages(threadId, { runId: run.runId });
@@ -1045,18 +1060,30 @@ export class Supervisor {
     }
     const refused = next?.state === "refused";
     const hit = this.deps.limits ? limitHit(this.deps.t3, run) : null;
+    const driver = instance ? this.deps.agents.driverFor(agentId, instance) : null;
     if (hit) {
-      this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(agentId), threadId, run);
+      if (instance && driver === CLAUDE_DRIVER) this.loginWorked(instance, threadId, run);
       if (!CONTROL_SOURCES.has(source)) fileRest(null);
-      await this.pauseAgent(agentId, threadId, run, source, calls, hit);
+      await this.pauseAgent(agentId, threadId, run, source, calls, hit, instance, driver);
       return;
     }
     if (this.deps.logins && loginLost(this.deps.t3, run)) {
       if (!CONTROL_SOURCES.has(source)) fileRest(null);
-      this.pauseAgentLogin(agentId, threadId, run, source, calls);
+      if (driver === "codex") {
+        store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, login: true, driver: "codex" });
+        if (source !== "keepalive") this.deps.chat.notice(agentId, TEXT.codexLogin);
+        await answerCalls("Не удалось войти в Codex. Проверь аккаунт и попробуй снова.");
+        return;
+      }
+      if (!instance || driver !== CLAUDE_DRIVER) {
+        if (source !== "keepalive") this.deps.chat.notice(agentId, "T3 could not sign in. Check the provider for this thread.");
+        await answerCalls("Не удалось войти. Проверь аккаунт и попробуй снова.");
+        return;
+      }
+      this.pauseAgentLogin(agentId, threadId, run, source, calls, instance);
       return;
     }
-    this.loginWorked(this.deps.agents.ranOn(threadId) ?? this.deps.agents.provider(agentId), threadId, run);
+    if (instance && driver === CLAUDE_DRIVER) this.loginWorked(instance, threadId, run);
     this.limitPassed(threadId, run);
     if (CONTROL_SOURCES.has(source)) {
       await this.handleControlRun(agentId, threadId, run, source);
@@ -1132,9 +1159,9 @@ export class Supervisor {
     }
   }
 
-  private recordLimit(threadId: string, run: T3Run, hit: T3Limit, fallbackInstance: string | null, fallbackModel: string | null): ModelSelection | null {
-    const selection = this.threadSelection(threadId);
-    const instance = selection?.instanceId || fallbackInstance;
+  private recordLimit(threadId: string, run: T3Run, hit: T3Limit, instance: string | null, fallbackModel: string | null): ModelSelection | null {
+    const selected = this.threadSelection(threadId);
+    const selection = instance && instance !== selected?.instanceId ? { instanceId: instance, model: fallbackModel ?? "" } : selected;
     if (!this.deps.fallback || !instance) return selection;
     let text: string | null = null;
     try {
@@ -1144,13 +1171,25 @@ export class Supervisor {
     return selection;
   }
 
-  private async pauseAgent(agentId: string, threadId: string, run: T3Run, source: string, calls: string[], hit: T3Limit): Promise<void> {
+  private async pauseAgent(agentId: string, threadId: string, run: T3Run, source: string, calls: string[], hit: T3Limit, instance: string | null, driver: string | null): Promise<void> {
     const limits = this.deps.limits!;
     const store = this.deps.store;
     this.spokenEarly.delete(run.runId);
     this.fragments.delete(run.runId);
     store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, limit: true });
-    const current = this.recordLimit(threadId, run, hit, this.deps.agents.provider(agentId), null);
+    if (driver === "codex") {
+      const { pause, noticed } = limits.pause({ agentId, threadId, kind: "agent", run, hit, quiet: source === "keepalive", driver: "codex", provider: instance });
+      const when = limits.label(limits.shownAt(pause));
+      if (!noticed && ANDREI_SOURCES.has(source) && source !== "andrei-call") this.deps.chat.notice(agentId, TEXT.codexLimit(when, pause.resetAt !== null));
+      for (const callId of calls) await this.reply(callId, `Лимит Codex исчерпан, попробую снова после ${when}.`, run);
+      return;
+    }
+    if (!instance || driver !== CLAUDE_DRIVER) {
+      if (source !== "keepalive") this.deps.chat.notice(agentId, "T3 reported a usage limit. Crew could not verify the provider for that turn.");
+      for (const callId of calls) await this.reply(callId, "Лимит исчерпан. Не удалось определить аккаунт.", run);
+      return;
+    }
+    const current = this.recordLimit(threadId, run, hit, instance, null);
     const fallback = this.deps.fallback;
     const next = fallback && current && fallback.enabled("agent", agentId) ? this.deps.agents.selectionFor(agentId, current) : null;
     const moved = next && current && fallback!.account(next.instanceId).key !== fallback!.account(current.instanceId).key ? next.instanceId : null;
@@ -1175,7 +1214,7 @@ export class Supervisor {
     }
     const own = fallback && current ? fallback.account(current.instanceId) : null;
     const account = own?.own ? { provider: current!.instanceId, name: own.name, home: own.home } : null;
-    const { pause, noticed } = limits.pause({ agentId, threadId, kind: "agent", run, hit, quiet: source === "keepalive", ...(account ? { provider: account.provider, account } : {}) });
+    const { pause, noticed } = limits.pause({ agentId, threadId, kind: "agent", run, hit, quiet: source === "keepalive", provider: instance, account });
     const when = limits.label(limits.shownAt(pause));
     if (!noticed && ANDREI_SOURCES.has(source) && source !== "andrei-call") this.deps.chat.notice(agentId, TEXT.limitLater(when, pause.account));
     for (const callId of calls) await this.reply(callId, limitCallText(when), run);
@@ -1187,38 +1226,28 @@ export class Supervisor {
     logins.worked(instanceId, threadId, run);
   }
 
-  private pauseAgentLogin(agentId: string, threadId: string, run: T3Run, source: string, calls: string[]): void {
+  private pauseAgentLogin(agentId: string, threadId: string, run: T3Run, source: string, calls: string[], instance: string): void {
     const store = this.deps.store;
     this.spokenEarly.delete(run.runId);
     this.fragments.delete(run.runId);
     store.addEvent("agent-run-ended", agentId, { runId: run.runId, status: run.status, source, login: true });
-    const instance = this.deps.agents.ranOn(threadId) ?? this.threadSelection(threadId)?.instanceId ?? this.deps.agents.provider(agentId);
     const login = this.deps.logins!.failed(instance, threadId, run);
     this.deps.limits?.pauseLogin({ agentId, threadId, kind: "agent", run, login, quiet: source === "keepalive", provider: instance });
     const callId = calls.at(-1);
     if (callId) this.unansweredCalls.set(threadId, { callId, run });
   }
 
-  private pauseSubLogin(sub: SubRow, run: T3Run): void {
+  private pauseSubLogin(sub: SubRow, run: T3Run, instance: string): void {
     const store = this.deps.store;
     const threadId = sub.thread_id;
     store.updateSub(threadId, { last_handled_run_id: run.runId, last_run_status: run.status });
     store.addEvent("subagent-run-ended", sub.agent_id, { threadId, runId: run.runId, status: run.status, login: true });
-    const instance = this.subInstance(sub);
     const login = this.deps.logins!.failed(instance, threadId, run);
     this.deps.limits?.pauseLogin({ agentId: sub.agent_id, threadId, kind: "sub", run, login, provider: instance });
   }
 
   private subInstance(sub: SubRow): string {
     return this.deps.agents.ranOn(sub.thread_id) ?? this.deps.subs?.instanceOf?.(sub) ?? (sub.provider || CLAUDE_DRIVER);
-  }
-
-  private runsClaude(instanceId: string): boolean {
-    let found: { driver: string } | null = null;
-    try {
-      found = this.deps.t3.instances?.()?.find((item) => item.id === instanceId) ?? null;
-    } catch {}
-    return found === null || found.driver === CLAUDE_DRIVER;
   }
 
   private async tellSubsPaused(): Promise<void> {
@@ -1271,6 +1300,7 @@ export class Supervisor {
     if (!this.deps.agents.has(pause.agentId)) return "agent removed";
     if (pause.kind === "agent" && store.agent(pause.agentId)?.current_thread_id !== pause.threadId) return "context changed";
     if (pause.kind === "agent" && store.agent(pause.agentId)?.stale !== 0) return "context dropped";
+    if (pause.kind === "agent" && this.deps.agents.linkedProviderChanged(pause.agentId, pause.threadId, pause.provider)) return "linked provider changed";
     if (pause.kind === "sub" && store.sub(pause.threadId)?.state !== "active") return "sub-agent not active";
     if (pause.login) return this.loginOver(pause);
     const last = this.laterRuns(pause).at(-1);
@@ -1303,7 +1333,7 @@ export class Supervisor {
     }
     if (this.deps.fallback) {
       for (const pause of limits.list()) {
-        if (pause.resumedAt !== null || pause.quiet || pause.moved || pause.login) continue;
+        if (pause.resumedAt !== null || pause.quiet || pause.moved || pause.login || pause.driver === "codex") continue;
         await this.moveEarly(pause);
       }
     }
@@ -1360,7 +1390,8 @@ export class Supervisor {
       return false;
     }
     try {
-      const reached = t3.messages(pause.threadId, { afterCreatedAt: pause.failedAt }).find((m) => m.role === "user" && (pause.login ? m.text.includes(LOGIN_RESUME_LINE) : m.text.includes(LIMIT_RESUME_TEXT.slice(LIMIT_RESUME_TEXT.indexOf("Claude"))) || (pause.moved !== null && pause.moved !== undefined && m.text.includes("Crew moved this thread to"))));
+      const resumeLine = pause.driver === "codex" ? CODEX_RESUME_LINE : LIMIT_RESUME_TEXT.slice(LIMIT_RESUME_TEXT.indexOf("Claude"));
+      const reached = t3.messages(pause.threadId, { afterCreatedAt: pause.failedAt }).find((m) => m.role === "user" && (pause.login ? m.text.includes(LOGIN_RESUME_LINE) : m.text.includes(resumeLine) || (pause.moved !== null && pause.moved !== undefined && m.text.includes("Crew moved this thread to"))));
       if (reached) {
         store.addEvent("limit-resume-adopted", pause.agentId, { threadId: pause.threadId, runId: pause.runId, newRunId: reached.runId });
         return true;
@@ -1368,8 +1399,8 @@ export class Supervisor {
       let newRunId: string | null;
       if (pause.kind === "agent") {
         const moved = pause.login ? null : this.movedAgentText(pause);
-        const stay = pause.login ? this.deps.agents.loginResumeText(pause.threadId, pause.from ?? pause.ordinal) : LIMIT_RESUME_AGENT_TEXT;
-        const result = moved ? await this.deps.agents.continueMoved(pause.agentId, pause.threadId, moved, LIMIT_RESUME_AGENT_TEXT) : await this.deps.agents.resumeStopped(pause.agentId, pause.threadId, stay);
+        const stay = pause.driver === "codex" ? `[Crew · usage limit]\n${CODEX_RESUME_LINE}` : pause.login ? this.deps.agents.loginResumeText(pause.threadId, pause.from ?? pause.ordinal, pause.provider) : LIMIT_RESUME_AGENT_TEXT;
+        const result = moved ? await this.deps.agents.continueMoved(pause.agentId, pause.threadId, moved, LIMIT_RESUME_AGENT_TEXT) : await this.deps.agents.resumeStopped(pause.agentId, pause.threadId, stay, pause.provider);
         if (!result.ok) throw new Error(result.error);
         newRunId = result.runId;
       } else {
@@ -1392,6 +1423,7 @@ export class Supervisor {
   }
 
   private resumeWaits(pause: LimitPause): boolean {
+    if (pause.driver === "codex") return false;
     const logins = this.deps.logins;
     if (!logins?.watching()) return false;
     if (pause.kind === "agent") return this.deps.agents.loginHeld(pause.agentId, pause.threadId);
@@ -1585,19 +1617,22 @@ export class Supervisor {
     const store = this.deps.store;
     const sub = store.sub(threadId);
     if (!sub || sub.state !== "active") return;
+    const instance = this.runInstance(threadId, run);
+    const claude = instance && this.deps.agents.driverFor(sub.agent_id, instance) === CLAUDE_DRIVER ? instance : null;
     if (run.status !== "completed" && !sub.linked && this.deps.t3.continuation?.(run)) this.returnSteers(sub, run);
-    const hit = this.deps.limits && !sub.linked ? limitHit(this.deps.t3, run) : null;
-    if (hit) {
-      await this.pauseSub(sub, run, hit);
+    const hit = this.deps.limits && !sub.linked && claude ? limitHit(this.deps.t3, run) : null;
+    if (hit && claude) {
+      await this.pauseSub(sub, run, hit, claude);
       return;
     }
-    const lost = this.deps.logins !== undefined && loginLost(this.deps.t3, run) && this.runsClaude(this.subInstance(sub));
-    if (lost && !sub.linked) {
-      this.pauseSubLogin(sub, run);
-      return;
-    }
-    if (lost) this.deps.logins!.failed(this.subInstance(sub), threadId, run);
-    else if (this.deps.logins?.watching()) this.loginWorked(this.subInstance(sub), threadId, run);
+    const lost = Boolean(claude && this.deps.logins && loginLost(this.deps.t3, run));
+    if (lost && claude && this.deps.logins) {
+      if (!sub.linked) {
+        this.pauseSubLogin(sub, run, claude);
+        return;
+      }
+      this.deps.logins.failed(claude, threadId, run);
+    } else if (claude && this.deps.logins?.watching()) this.loginWorked(claude, threadId, run);
     this.limitPassed(threadId, run);
     const pause = this.deps.limits?.get(threadId) ?? null;
     if (pause && this.provesNothing(pause, run)) {
@@ -1662,12 +1697,12 @@ export class Supervisor {
     store.addEvent("subagent-run-ended", sub.agent_id, { threadId, runId: run.runId, status: run.status, empty: true });
   }
 
-  private async pauseSub(sub: SubRow, run: T3Run, hit: T3Limit): Promise<void> {
+  private async pauseSub(sub: SubRow, run: T3Run, hit: T3Limit, instance: string): Promise<void> {
     const limits = this.deps.limits!;
     const store = this.deps.store;
     store.updateSub(sub.thread_id, { last_handled_run_id: run.runId, last_run_status: run.status });
     store.addEvent("subagent-run-ended", sub.agent_id, { threadId: sub.thread_id, runId: run.runId, status: run.status, limit: true });
-    this.recordLimit(sub.thread_id, run, hit, sub.provider, sub.model);
+    this.recordLimit(sub.thread_id, run, hit, instance, sub.model);
     const move = this.deps.fallback ? ((await this.deps.subs?.moveOnLimit?.(sub)) ?? null) : null;
     if (move) {
       if (move.outcome === "held") limits.pause({ agentId: sub.agent_id, threadId: sub.thread_id, kind: "sub", run, hit, provider: move.from, moved: move.to });
@@ -1831,7 +1866,7 @@ export class Supervisor {
     const subWorking = subagents.some((sub) => sub.state === "active" && sub.runStatus !== null && !isTerminal(sub.runStatus));
     let agentWorking = this.agentActive.get(agentId) ?? false;
     let activity: AgentActivity | null = null;
-    let model = agent.sourceThreadId ? "T3 Code" : row.model || DEFAULT_MODEL;
+    let model = agent.sourceThreadId ? "T3 Code" : this.deps.agents.modelFor(agentId) ?? "Unavailable";
     if (row.current_thread_id) {
       try {
         if (agent.sourceThreadId) model = this.deps.t3.thread(row.current_thread_id)?.model || model;

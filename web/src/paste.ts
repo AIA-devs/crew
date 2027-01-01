@@ -86,6 +86,7 @@ export function watchPaste(): void {
     "keydown",
     (e) => {
       if (!(e.metaKey || e.ctrlKey) || (e.code !== "KeyV" && e.key.toLowerCase() !== "v")) return;
+      if (document.activeElement?.closest("[data-demo]")) return;
       if (isEditable(document.activeElement)) return;
       const el = fallback();
       if (el) focusEnd(el);
@@ -96,6 +97,7 @@ export function watchPaste(): void {
     "paste",
     (e) => {
       if (e.defaultPrevented) return;
+      if (document.activeElement?.closest("[data-demo]") || (e.target instanceof Element && e.target.closest("[data-demo]"))) return;
       const text = (e.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
       const files = pastedFiles(e.clipboardData);
       if (!text || namesOnly(text, files)) {

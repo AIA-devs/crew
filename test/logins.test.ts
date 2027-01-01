@@ -426,6 +426,7 @@ describe("a lost Claude login", () => {
     open();
     const { alpha } = await boot(app);
     const linked = app.fake.createThread({ title: "vw-1 · Чужой", projectRoot: "/fake/alpha" });
+    await app.fake.setSelection(linked, { instanceId: "claudeAgent", model: "claude-opus-5-6" });
     app.fake.inject(linked, "Сделай", "user");
     app.subs.link("alpha", linked);
     const thread = await sub("alpha", "Моё");

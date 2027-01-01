@@ -174,11 +174,12 @@ struct MacCallItems: View {
         let session: CallSession? = calls.session
         let agentId: String? = router.selectedChat
         Button(title(agentId: agentId, session: session)) {
+            if session != nil { calls.maximize(); return }
             guard let agentId else { return }
             CallAction.perform(model: model, agentId: agentId)
         }
         .keyboardShortcut("c", modifiers: [.command, .shift])
-        .disabled(agentId == nil || (session != nil && session?.agentId != agentId))
+        .disabled(session == nil && (agentId.map { !model.canCall(agentId: $0) } ?? true))
         Button("End Call") {
             calls.end()
         }
@@ -187,8 +188,8 @@ struct MacCallItems: View {
     }
 
     private func title(agentId: String?, session: CallSession?) -> String {
+        if session != nil { return "Show Call" }
         guard let agentId else { return "Call" }
-        if session?.agentId == agentId { return "Show Call" }
         let live: CallView? = model.calls.liveCall(agentId: agentId)
         if let live, live.status == .ringing, live.direction == .outgoing { return "Answer Call" }
         if live?.status == .active { return "Join Call" }

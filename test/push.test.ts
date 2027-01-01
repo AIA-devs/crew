@@ -1046,6 +1046,19 @@ describe("push to the iPhone app", () => {
     assert.equal(app.store.device("phone")!.lastBadge, 0);
   });
 
+  test("a VoIP ring identifies only its configured origin, with no credentials, path or query", async () => {
+    const { app, apns } = await start({ badgeDelayMs: 60_000, env: {
+      CREW_ENVIRONMENTS: "Lab=https://user:pass@lab.example.test:8443/private?secret=3",
+      CREW_ENVIRONMENT: "Lab",
+    } });
+    register(app, "phone", { voipToken: VOIP });
+    const ring = app.actions.ring("alpha", "Ready");
+    await waitFor(() => apns.seen.length === 1);
+    assert.deepEqual(apns.seen[0]!.body, {
+      callId: ring.id, agentId: "alpha", agentName: "Alpha", reason: "Ready", serverOrigin: "https://lab.example.test:8443",
+    });
+  });
+
   test("a ring sends a VoIP push to devices with a VoIP token even while Andrei is looking and logs each device it skips; a missed ring alerts once", async () => {
     const { app, apns } = await start({ badgeDelayMs: 60_000 });
     register(app, "phone", { apnsToken: APNS, voipToken: VOIP });

@@ -68,13 +68,32 @@ html, body {
 #crew-layers .c2:not([color]) { color: var(--ok); }
 #crew-layers .c3:not([color]) { color: var(--warn); }
 #crew-layers .c4:not([color]) { color: var(--danger); }
+#stage[role=group] { touch-action: manipulation; }
+#crew-layers [role=button] { cursor: pointer; outline: none; }
+#crew-selection, #crew-focus {
+  position: fixed;
+  pointer-events: none;
+  border-radius: 6px;
+}
+#crew-focus {
+  outline: 2px dashed var(--ink);
+}
+#crew-selection {
+  outline: 2px solid var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--surface) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
 @media (max-width: 520px) {
   #crew-layers :is(.arrow,.arrow2,.line):not([stroke-width],[stroke-width] *) { stroke-width: 5px; }
 }
 </style>
 </head>
 <body>
-<svg id="stage" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Sheet"><defs id="crew-defs"></defs><g id="crew-layers"></g></svg>
+<svg id="stage" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Sheet">
+  <svg width="1200" height="750" overflow="visible"><defs id="crew-defs"></defs><g id="crew-layers"></g></svg>
+</svg>
+<div id="crew-selection" hidden></div>
+<div id="crew-focus" hidden></div>
 <script nonce="__CREW_NONCE__">
 (() => {
   "use strict";
@@ -142,7 +161,7 @@ html, body {
   const PAINTED = "path, rect, circle, ellipse, line, polyline, polygon, text, tspan";
   const BUDGET = 190, FADE = 95, OUT = 65, HEAD = 52;
   const FOCUS = 110, CALM = 100, PULSE = 720;
-  const BREATHE = 1600, FLOW_SPEED = 0.06, DIMMED = 0.25;
+  const BREATHE = 1600, FLOW_SPEED = 0.06, DIMMED = 0.56;
   const ITEMS = 80, AT_REST = 600;
   const DASHES = 1000, SHEET_DASHES = 20000;
   const BURST_OPS = 4, BURST_MS = 50, LARGE_REPLACE = 4096;
@@ -166,35 +185,40 @@ html, body {
   function clean(top, room) {
     const most = Math.max(0, Math.min(MAX_ELEMENTS, room));
     let count = 0;
-    const stack = Array.from(top.childNodes).reverse().map((node) => [node, 1]);
-    while (stack.length > 0) {
-      const [node, depth] = stack.pop();
-      if (node.nodeType === Node.TEXT_NODE) {
-        if (!TEXT_HOLDERS.has(node.parentNode.localName) && !BLANK.test(node.data)) node.remove();
-        continue;
+    function walk(parent, depth) {
+      for (let node = parent.firstChild, next; node; node = next) {
+        next = node.nextSibling;
+        if (node.nodeType === Node.TEXT_NODE) {
+          if (!TEXT_HOLDERS.has(parent.localName) && !BLANK.test(node.data)) node.remove();
+          continue;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE || node.namespaceURI !== NS || !ELEMENTS.has(node.localName) || depth > MAX_DEPTH || count >= most) {
+          node.remove();
+          continue;
+        }
+        count += 1;
+        const attrs = node.attributes;
+        for (let i = attrs.length - 1; i >= 0; i--) {
+          const attr = attrs[i];
+          const name = qualified(attr);
+          if (name === null || !attributeAllowed(name, attr.value) || /^(?:data-crew|role|tabindex|focusable|autofocus|aria-(?!label$))/i.test(name)) node.removeAttributeNode(attr);
+        }
+        if (node.firstChild) walk(node, depth + 1);
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || node.namespaceURI !== NS || !ELEMENTS.has(node.localName) || depth > MAX_DEPTH || count >= most) {
-        node.remove();
-        continue;
-      }
-      count += 1;
-      for (const attr of Array.from(node.attributes)) {
-        const name = qualified(attr);
-        if (name === null || !attributeAllowed(name, attr.value)) node.removeAttributeNode(attr);
-      }
-      for (const child of Array.from(node.childNodes).reverse()) stack.push([child, depth + 1]);
     }
+    walk(top, 1);
     return count;
   }
 
   function parse(svg, room) {
-    const doc = new DOMParser().parseFromString(`<svg xmlns="${NS}" xmlns:xlink="${XLINK}">${svg}</svg>`, "image/svg+xml");
+    if (!room) return null;
+    const doc = new DOMParser().parseFromString(`<g xmlns="${NS}" xmlns:xlink="${XLINK}">${svg}</g>`, "image/svg+xml");
     const top = doc.documentElement;
-    if (!top || top.namespaceURI !== NS || top.localName !== "svg" || doc.getElementsByTagNameNS("*", "parsererror").length > 0) return null;
+    if (!top || top.namespaceURI !== NS || top.localName !== "g" || doc.getElementsByTagNameNS("*", "parsererror").length > 0) return null;
     const count = clean(top, room);
-    const fragment = document.createDocumentFragment();
-    for (const child of Array.from(top.childNodes)) fragment.appendChild(document.importNode(child, true));
-    return { fragment, count };
+    top.removeAttribute("xmlns");
+    top.removeAttribute("xmlns:xlink");
+    return { group: document.adoptNode(top), count };
   }
 
   function make(name, attributes) {
@@ -225,9 +249,8 @@ html, body {
   }
 
   function fixBoxes(group) {
-    for (const rect of group.querySelectorAll("rect")) {
-      if (rect.hasAttribute("rx") || rect.hasAttribute("ry")) continue;
-      if (classed(rect, group, "box", "soft")) rect.setAttribute("rx", "14");
+    for (const rect of group.querySelectorAll("rect:not([rx],[ry])")) {
+      if (rect.closest(".box, .soft")) rect.setAttribute("rx", "14");
     }
   }
 
@@ -273,7 +296,7 @@ html, body {
     const path = head.path.style;
     path.fill = "none";
     path.stroke = paint.stroke;
-    path.strokeOpacity = paint.strokeOpacity;
+    path.strokeOpacity = head.line.getAttribute("stroke-opacity") === "0" ? "0" : paint.strokeOpacity;
     path.strokeWidth = paint.strokeWidth;
     path.strokeLinecap = "round";
     path.strokeLinejoin = "round";
@@ -282,6 +305,7 @@ html, body {
   }
 
   "__CREW_LABELS__";
+  "__CREW_VIEWER__";
   function fitText(states) {
     const labels = states.flatMap(s => Array.from(s.group.querySelectorAll("text[data-fit]")).slice(0, 64));
     const sizes = labels.map(el => el.getComputedTextLength());
@@ -293,26 +317,62 @@ html, body {
       }
     });
   }
+  function opaquePaint(style) {
+    const opaque = (paint, alpha) => paint === "none" || (Number(alpha) === 1 && paint.startsWith("rgb("));
+    return opaque(style.fill, style.fillOpacity) && opaque(style.stroke, style.strokeOpacity);
+  }
+
+  function paintOverlap(run, covered) {
+    if (run.covered === covered) return;
+    run.covered = covered;
+    for (const attr of ["fill-opacity", "stroke-opacity"]) {
+      const value = covered ? "0" : run.first.getAttribute(attr);
+      for (const el of run.under) {
+        if (value === null) el.removeAttribute(attr);
+        else el.setAttribute(attr, value);
+      }
+    }
+  }
+
   function measure(state) {
     const seen = new Map();
+    let first = null, previous = null, copies = 0;
     for (const element of state.group.querySelectorAll(PAINTED)) {
+      if (previous && element.previousElementSibling === previous && element.isEqualNode(previous)) {
+        seen.set(element, seen.get(previous));
+        if (++copies === 4) state.overlaps.push({ first, under: [], covered: false });
+        if (copies >= 4) state.overlaps.at(-1).under.push(previous);
+        previous = element;
+        continue;
+      }
       const style = getComputedStyle(element);
       const shape = SHAPES.has(element.localName);
-      seen.set(element, {
+      const pattern = style.strokeDasharray;
+      const entry = {
         display: style.display,
+        visibility: style.visibility,
+        fixed: style.vectorEffect === "non-scaling-stroke",
         stroke: style.stroke,
         strokeWidth: parseFloat(style.strokeWidth) || 0,
         strokeOpacity: parseFloat(style.strokeOpacity),
         fill: style.fill,
         fillOpacity: parseFloat(style.fillOpacity),
         opacity: style.opacity,
-        pattern: style.strokeDasharray,
-        paint: paintOf(style),
+        pattern,
+        paint: OPEN.has(element.localName) ? paintOf(style) : null,
         length: shape ? lengthOf(element) : 0,
         declared: Number(element.getAttribute("pathLength")) || 0,
-        scale: style.strokeDasharray && style.strokeDasharray !== "none" ? scaleOf(element) : 1,
+        scale: pattern && pattern !== "none" ? scaleOf(element) : 1,
         hidden: hidden(element, state.group),
-      });
+      };
+      if (!entry.hidden && entry.display !== "none" && element.localName !== "tspan" &&
+          !element.hasAttribute("data-caption") && !element.closest("[transform]")) {
+        try { entry.box = element.getBBox(); } catch {}
+      }
+      seen.set(element, entry);
+      copies = 0;
+      first = previous = shape && !element.firstChild && !entry.hidden && entry.opacity === "1" && opaquePaint(entry) &&
+        !element.closest(".flow, .pulse") ? element : null;
     }
     return seen;
   }
@@ -336,7 +396,7 @@ html, body {
         continue;
       }
       element.style.strokeDasharray = "none";
-      entry.pattern = "none";
+      seen.set(element, { ...entry, pattern: "none" });
       state.solid.add(element);
     }
   }
@@ -472,7 +532,7 @@ html, body {
       element.style.transformOrigin = "center";
     }
     const frames = fixed ? [{ opacity: base }, { opacity: String(Number(base) * 0.45) }, { opacity: base }] : [{ transform: "none" }, { transform: `scale(${scale})` }, { transform: "none" }];
-    element.animate(frames, { duration: PULSE, delay, easing: "ease-in-out" });
+    return element.animate(frames, { duration: element.parentNode === root ? 210 : PULSE, delay, easing: "ease-in-out" });
   }
 
   function flowTargets(state) {
@@ -571,6 +631,7 @@ html, body {
   }
 
   function drop(state, ms) {
+    forgetObjects(state);
     if (layers.get(state.id) === state) layers.delete(state.id);
     still(state);
     dashTotal = Math.max(0, dashTotal - state.dashes);
@@ -597,11 +658,14 @@ html, body {
     return sum;
   }
 
-  function create(layer, except) {
-    const group = make("g", { "data-layer": layer.id });
-    const content = parse(layer.svg, SHEET_ELEMENTS - drawn(except));
-    if (content) group.appendChild(content.fragment);
-    return { id: layer.id, group, elements: content ? content.count : 0, masks: [], heads: [], dim: null, moving: [], movers: [], delays: new Map(), solid: new Set(), dashes: 0 };
+  function create(layer, except, parsed) {
+    const room = SHEET_ELEMENTS - drawn(except);
+    const copy = parsed?.get(layer.svg);
+    const content = copy && copy.count <= room ? { group: copy.group.cloneNode(true), count: copy.count } : parse(layer.svg, room);
+    if (parsed && !copy && content && room >= MAX_ELEMENTS) parsed.set(layer.svg, content);
+    const group = content?.group ?? make("g", {});
+    group.setAttribute("data-layer", layer.id);
+    return { id: layer.id, group, elements: content ? content.count : 0, overlaps: [], masks: [], heads: [], dim: null, moving: [], movers: [], delays: new Map(), solid: new Set(), dashes: 0 };
   }
 
   function settle(states, animate) {
@@ -617,8 +681,12 @@ html, body {
     states.forEach((state, index) => {
       tame(state, measured[index]);
       state.movers = moversOf(state, measured[index]);
+      objectsOf(state, measured[index]);
+      if (animate && state.parts.length <= ITEMS) state.overlaps.length = 0;
+      for (const run of state.overlaps) paintOverlap(run, true);
       buildHeads(state, heads[index]);
     });
+    frameDrawing(states, animate);
     if (!animate) {
       for (const state of states) move(state, new Map());
       return;
@@ -660,19 +728,25 @@ html, body {
     }
     if (focus !== null && ids.includes(focus)) setFocus(null, animate);
     if (typeof placeGridLabels === "function") placeGridLabels();
+    frameDrawing([], animate);
   }
 
   function clear(animate) {
     const ms = !animate ? 0 : calm() ? CALM : OUT;
     for (const state of Array.from(layers.values())) drop(state, ms);
     focus = null;
+    camera = null;
   }
 
   function setFocus(id, animate) {
     focus = typeof id === "string" && layers.has(id) ? id : null;
     const ms = animate ? (calm() ? CALM : FOCUS) : 0;
     for (const state of layers.values()) dim(state, focus === null || state.id === focus ? 1 : DIMMED, ms);
-    if (animate && focus !== null) pulse(layers.get(focus).group, 0, 1.025, "1");
+    if (animate && focus !== null) {
+      const state = layers.get(focus);
+      state.pulse?.cancel();
+      if (state.slide?.playState !== "running") state.pulse = pulse(state.group, 0, 1.025, "1");
+    }
   }
 
   function retitle(title) {
@@ -680,6 +754,8 @@ html, body {
   }
 
   function reset() {
+    mark(null);
+    camera = null;
     for (const animation of document.getAnimations()) animation.cancel();
     moving.clear();
     root.replaceChildren();
@@ -695,20 +771,22 @@ html, body {
     return held.layers.reduce((sum, layer) => sum + (valid(layer) ? (layer.svg.match(/<[A-Za-z_:]/g) || []).length : 0), 0);
   }
 
-  function init(sheet, animate) {
+  function init(sheet, animate, colors) {
     reset();
+    theme(colors);
     const held = sheet !== null && typeof sheet === "object" ? sheet : null;
     retitle(held ? held.title : null);
     if (!held || held.kind !== "drawing" || !Array.isArray(held.layers)) return;
-    const states = [];
+    const states = [], parsed = new Map();
     for (const layer of held.layers) {
       if (!valid(layer)) continue;
       const old = layers.get(layer.id);
       if (old) {
+        parsed.clear();
         drop(old, 0);
         states.splice(states.indexOf(old), 1);
       } else if (layers.size >= SHEET_LAYERS) continue;
-      const state = create(layer, null);
+      const state = create(layer, null, parsed);
       root.appendChild(state.group);
       layers.set(state.id, state);
       states.push(state);
@@ -725,8 +803,13 @@ html, body {
       if (typeof color === "string" && color.length <= 64 && CSS.supports("color", color)) style.setProperty(`--${key}`, color);
     }
     if (value.scheme === "light" || value.scheme === "dark") style.setProperty("color-scheme", value.scheme);
-    const heads = [];
-    for (const state of layers.values()) for (const head of state.heads) heads.push(head);
+    const heads = [], runs = [];
+    for (const state of layers.values()) {
+      heads.push(...state.heads);
+      runs.push(...state.overlaps);
+    }
+    const opaque = runs.map(run => opaquePaint(getComputedStyle(run.first)));
+    runs.forEach((run, index) => paintOverlap(run, opaque[index]));
     const paints = heads.map((head) => paintOf(getComputedStyle(head.line)));
     heads.forEach((head, index) => paintHead(head, paints[index]));
   }
@@ -769,14 +852,23 @@ html, body {
     if (message === null || typeof message !== "object" || message.crewSheet !== 1) return;
     if (message.type === "init") {
       frozen = message.frozen === true;
-      theme(message.theme);
-      init(message.sheet, !frozen && message.animate === true);
+      revision = message.rev;
+      stage.setAttribute("role", interactive() ? "group" : "img");
+      init(message.sheet, !frozen && message.animate === true, message.theme);
+      reconcileSelection(message);
     } else if (message.type === "freeze") {
       flush();
       frozen = message.frozen === true;
+      stage.setAttribute("role", interactive() ? "group" : "img");
+      if (frozen) mark(null);
+      for (const state of layers.values()) for (const item of state.targets.values()) setButton(item);
       if (frozen) for (const animation of document.getAnimations()) if (animation.effect?.getTiming().iterations !== Infinity) animation.finish();
       updateMotion();
-    } else if (message.type === "op" && !frozen) apply(message.op);
+    } else if (message.type === "op" && !frozen) {
+      revision = message.rev;
+      apply(message.op);
+      reconcileSelection(message);
+    }
     else if (message.type === "theme") theme(message.theme);
   }
 

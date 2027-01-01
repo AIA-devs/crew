@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { playbackLevel, startRingtone } from "../audio/index.ts";
 import { calls, type Session } from "../callSession.ts";
 import type { EnvironmentLink } from "../environments.ts";
+import { speakerLabel } from "../meeting.ts";
 import { inRoom, joinedLine, joinedSpeech } from "../room.ts";
 import { useRoomMotion } from "../roomMotion.ts";
 import { duration } from "../time.ts";
@@ -18,7 +19,7 @@ import { joinedOf, RoomGroups, RoomSay, RoomUnder, useRoom, useSeatFocus, useTra
 import { CallText } from "./CallText.tsx";
 import { MeetingStage } from "./MeetingStage.tsx";
 import { Hand } from "./MeetingPeople.tsx";
-import { HangupIcon, MaximizeIcon, MessageIcon, MicIcon, MicOffIcon, MinimizeIcon, PhoneFillIcon, PhoneIcon, RefreshIcon, WifiOffIcon } from "./icons.tsx";
+import { HangupIcon, MaximizeIcon, MessageIcon, MicIcon, MicOffIcon, MinimizeIcon, PanelRightIcon, PhoneFillIcon, PhoneIcon, RefreshIcon, WifiOffIcon } from "./icons.tsx";
 
 const ORB_STATE: Record<StagePhase, AvatarState> = {
   offline: "idle",
@@ -190,6 +191,7 @@ export function CallStage({
   otherRing,
   minimized,
   narrow,
+  onShowInfo,
   onMinimize,
   onTypeInChat
 }: {
@@ -206,6 +208,7 @@ export function CallStage({
   otherRing: { call: CallView; agentName: string } | null;
   minimized: boolean;
   narrow: boolean;
+  onShowInfo?: () => void;
   onMinimize: () => void;
   onTypeInChat: (agentId: string) => void;
 }) {
@@ -283,15 +286,15 @@ export function CallStage({
         ref={root}
         className={cls("call-stage is-meeting", entered && !!session && "is-open", live.mini && "is-mini")}
         role="dialog"
-        aria-modal={open}
-        aria-label={`Call with ${meeting.floor.activeSpeaker.name}`}
+        aria-modal={open && narrow}
+        aria-label={`Call with ${speakerLabel(meeting.floor)}`}
         aria-hidden={!open}
         inert={!open}
         data-phase={stage}
       >
         <MeetingStage key={meeting.id} session={live.session} call={meeting} floor={meeting.floor}
           hostName={live.agentName} phase={stage} agents={agents} legs={legs} servers={servers}
-          warning={voiceWarning} otherRing={otherRing} minimize={onMinimize} hangup={hangup} />
+          warning={voiceWarning} otherRing={otherRing} minimize={onMinimize} showInfo={onShowInfo} hangup={hangup} />
       </div>
     );
   }
@@ -313,7 +316,7 @@ export function CallStage({
       ref={root}
       className={cls("call-stage", narrow && "is-phone", entered && !!session && "is-open", live.mini && "is-mini", closing && "is-closing", tapping && "is-tap")}
       role="dialog"
-      aria-modal={open}
+      aria-modal={open && narrow}
       aria-label={`Call with ${name}`}
       aria-hidden={!open}
       inert={!open}
@@ -331,6 +334,11 @@ export function CallStage({
         {timer}
         <span className="st-fill" />
         <span className="room-count">{inRoom(layout.top.count)}</span>
+        {onShowInfo && (
+          <button type="button" className="glass-btn" onClick={onShowInfo} aria-label="Show sub-agents" title="Show sub-agents">
+            <PanelRightIcon size={18} />
+          </button>
+        )}
         {!narrow && (
           <button type="button" className="glass-btn st-min" onClick={onMinimize} aria-label="Minimize call" title="Minimize">
             <MinimizeIcon size={18} />
@@ -493,6 +501,7 @@ export function CallStage({
 
 export function CallBar({
   session,
+  home,
   agentName,
   call,
   phase,
@@ -501,6 +510,7 @@ export function CallBar({
   onMaximize
 }: {
   session: Session | null;
+  home?: string;
   agentName: string;
   call: CallView | null;
   phase: Phase | undefined;
@@ -525,7 +535,7 @@ export function CallBar({
   const floor = live?.call?.floor;
   const speaker = floor?.activeSpeaker;
   const hands = floor?.participants.filter((p) => p.handRaised).length ?? 0;
-  const label = speaker ? [speaker.name, speaker.environment?.name].filter(Boolean).join(" · ") : live?.agentName;
+  const label = floor ? speakerLabel(floor, home) : [live?.agentName, home].filter(Boolean).join(" · ");
   const pill = pillOf(stage, speaker ? null : live?.activity);
   const shown = useTransferShown(live?.session.transfer);
   const move = shown ? joinedOf(live?.session.transfer) : null;

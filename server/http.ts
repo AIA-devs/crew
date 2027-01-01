@@ -69,6 +69,7 @@ export type HttpDeps = {
   handoff?(req: IncomingMessage, res: ServerResponse): Promise<void>;
   admin?(req: IncomingMessage, res: ServerResponse): Promise<void>;
   directory?(): object;
+  meetingDirectory?(): Promise<object>;
   visuals?(): unknown[];
   peer?: PeerChecker | null;
   now?(): number;
@@ -431,6 +432,15 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path === "/api/environments") return sendJson(res, 200, { ok: true, environments: (deps.environments ?? []).map((env) => ({ ...env, front: deps.environmentFront?.(env.name) ?? null })) });
       if (path === "/api/handoff") return deps.handoff ? deps.handoff(req, res) : sendJson(res, 404, { ok: false, error: "not found" });
       if (path === "/api/directory") return serveDirectory(deps, req, res);
+      if (path === "/api/meetings" && deps.meetingDirectory) {
+        const host = header(req.headers.host);
+        const own = ownAddress(deps.environments ?? [], deps.environmentName);
+        if (!hostAllowed(host, own, deps.allowedOrigins, true) || !originAllowed(header(req.headers.origin), host, deps.allowedOrigins)) {
+          return sendJson(res, 403, FORBIDDEN);
+        }
+        if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "use GET" });
+        return sendJson(res, 200, await deps.meetingDirectory());
+      }
       if (path === VISUAL_PATH) return serveVisuals(deps, req, res);
       if (path === "/api/admin") return deps.admin ? deps.admin(req, res) : sendJson(res, 403, { ok: false, error: "forbidden" });
       if (path === "/hooks/pre-tool") return preToolHook(deps, req, res);

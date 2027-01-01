@@ -57,7 +57,7 @@ public struct AgentStatusLine: Hashable, Sendable {
     }
 
     public static func of(_ agent: AgentView, call: CallView? = nil) -> AgentStatusLine {
-        if let call, call.agentId == agent.id {
+        if let call, call.localSpeakerId == agent.id {
             if call.status == .active { return AgentStatusLine(tone: .work, text: "In a call") }
             if call.status == .ringing {
                 return AgentStatusLine(tone: .work, text: call.direction == .outgoing ? "Calling you" : "Ringing…")

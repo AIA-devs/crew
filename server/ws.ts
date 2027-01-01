@@ -14,6 +14,7 @@ import type { SleepState } from "./sleep.ts";
 import { AGENT_ERRORS, humanError, INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { DeviceRow, Message, Store } from "./store.ts";
 import type { AgentView } from "./supervisor.ts";
+import type { Subscriptions } from "./subscriptions.ts";
 import { type TodoChange, type TodoItem, validTitle } from "./todos.ts";
 import { type CrewTree, TREE_POLL_MS, treeKey } from "./tree.ts";
 import type { UsageMeter } from "./usage.ts";
@@ -22,6 +23,8 @@ import type { SwitchTarget } from "./voice/call.ts";
 import type { VoiceView } from "./voice/voices.ts";
 import { CallSwitches } from "./wsSwitch.ts";
 import { PresentationStream } from "./presentation/stream.ts";
+import { validSelection } from "./presentation/selection.ts";
+import { validDemoInput } from "./presentation/protocol.ts";
 
 export type Level = "info" | "error";
 
@@ -139,14 +142,15 @@ export type CallActions = {
   accept(callId: string): Promise<void>;
   decline(callId: string): void;
   end(callId: string): void;
-  utterance(callId: string, audio: Buffer, mime: string, streamId?: string | null, sound?: PhraseSound | null, said?: { version?: number; elsewhere?: boolean }): Promise<void>;
-  streamAudio?(callId: string, streamId: string, pcm: Buffer, floorVersion?: number): void;
+  utterance(callId: string, audio: Buffer, mime: string, streamId?: string | null, sound?: PhraseSound | null, said?: { version?: number; elsewhere?: boolean; source?: symbol }): Promise<void>;
+  streamAudio?(callId: string, streamId: string, pcm: Buffer, floorVersion?: number, source?: symbol): void;
   bargeIn(callId: string, via?: "bargein" | "hearing", stream?: string): void;
   hearing?(callId: string, stream?: string): void;
   quietInput?(callId: string, stream?: string): void;
   muted?(callId: string): void;
   get(callId: string): { agentId: string } | null;
   clientBound?(callId: string, moved?: boolean): void;
+  noteSource?(callId: string, source: symbol): void;
   clientGone?(callId: string): void;
   follow?(callId: string): { id: string } | null;
   switchTo?(callId: string, to: SwitchTarget): Promise<void>;
@@ -184,6 +188,7 @@ export type WsDeps = {
   refreshInbox?(): void;
   usage?(): UsageMeter[];
   refreshUsage?(): void;
+  subscriptions?: Subscriptions;
   memory?: Memory;
   archived?(): ArchivedAgent[];
   newAgent?(): NewAgentInfo;
@@ -340,6 +345,7 @@ export class WsServer {
   private probes: Probe[] = [];
   private readonly switches: CallSwitches<WebSocket>;
   private readonly inFlight = new Set<Promise<void>>();
+  private readonly speechSources = new WeakMap<WebSocket, symbol>();
   private closing = false;
 
   constructor(deps: WsDeps) {
@@ -519,6 +525,7 @@ export class WsServer {
   private connect(socket: WebSocket, since: string | null): void {
     const hub = this.deps.hub;
     hub.clients.add(socket);
+    this.speechSources.set(socket, Symbol());
     hub.heard(socket, this.now());
     this.liveness.track(socket);
     try {
@@ -616,17 +623,29 @@ export class WsServer {
   }
 
   private take(callId: string, socket: WebSocket): void {
+    const source = this.speechSources.get(socket);
+    if (source && this.deps.hub.callSocket(callId) !== socket) this.deps.calls().noteSource?.(callId, source);
     const previous = this.deps.hub.bindCall(callId, socket);
-    if (previous) this.sendJson(previous, movedFrame(callId));
+    if (previous) {
+      if (this.deps.meeting?.has(callId)) this.deps.present?.(callId, { action: "disconnect" });
+      this.sendJson(previous, movedFrame(callId));
+    }
     this.deps.calls().clientBound?.(callId, previous !== null);
   }
 
   private async intake(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {
-    const intake = this.deps.actions.intake(frame, bytes);
+    const intake = this.deps.actions.intake(frame, bytes, this.deps.meeting);
     if (intake.ack) this.sendJson(socket, intake.ack);
     if (frame.t === "call.start" && intake.callId) this.take(intake.callId, socket);
     if (frame.t === "call.text" && intake.callId) this.bind(intake.callId, socket);
-    if (frame.t === "call.start" && frame.meeting === true && !frame.ticket && !intake.error && intake.callId) this.deps.meeting?.start(intake.callId);
+    if (frame.t === "call.start" && frame.meeting === true && !frame.ticket && intake.callId && this.deps.meeting) {
+      this.deps.meeting.start(intake.callId);
+      if (intake.guests?.length) {
+        const missing = await this.deps.meeting.gather(intake.callId, intake.guests);
+        const owner = this.deps.hub.callSocket(intake.callId);
+        if (missing.length && owner) this.sendJson(owner, { t: "banner", level: "error", text: "Could not add " + missing.join(", ") + " to the meeting." });
+      }
+    }
     if (intake.error) {
       const agentId = str(frame.agentId);
       this.deps.log("ws-rejected", agentId || null, { frame: frame.t, error: intake.error });
@@ -790,6 +809,22 @@ export class WsServer {
       case "usage.refresh":
         this.deps.refreshUsage?.();
         return;
+      case "subscriptions.get":
+      case "subscriptions.set": {
+        const nonce = str(frame.nonce).slice(0, NONCE_MAX);
+        const reply = (result: object) => this.sendJson(socket, { t: "subscriptions.result", nonce, ...result });
+        if (!nonce || nonce !== frame.nonce || !this.deps.subscriptions) {
+          reply({ ok: false, error: "Crew could not read this request." });
+          return;
+        }
+        try {
+          reply(await this.deps.subscriptions.request(frame));
+        } catch {
+          this.deps.log("ws-error", null, { frame: frame.t, error: "settings unavailable" });
+          reply({ ok: false, error: "Crew could not confirm the settings. Refresh to check." });
+        }
+        return;
+      }
       case "memory.get":
         this.watchMemory(socket, frame.agentId === null ? null : frame.agentId);
         return;
@@ -890,14 +925,14 @@ export class WsServer {
         if (bytes) {
           const elsewhere = this.heldElsewhere(callId, socket);
           this.bind(callId, socket);
-          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav", str(frame.stream) || null, readSound(frame.sound), { version: version ?? (this.deps.meeting?.has(callId) ? 1 : undefined), elsewhere });
+          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav", str(frame.stream) || null, readSound(frame.sound), { version: version ?? (this.deps.meeting?.has(callId) ? 1 : undefined), elsewhere, source: this.speechSources.get(socket) });
         }
         return;
       }
       case "call.stream":
         if (bytes) {
           this.bind(callId, socket);
-          this.deps.calls().streamAudio?.(callId, str(frame.stream), bytes, typeof frame.floorVersion === "number" && Number.isSafeInteger(frame.floorVersion) ? frame.floorVersion : undefined);
+          this.deps.calls().streamAudio?.(callId, str(frame.stream), bytes, typeof frame.floorVersion === "number" && Number.isSafeInteger(frame.floorVersion) ? frame.floorVersion : undefined, this.speechSources.get(socket));
         }
         return;
       case "call.bargein":
@@ -912,9 +947,21 @@ export class WsServer {
         this.deps.calls().hearing?.(callId, str(frame.stream) || undefined);
         return;
       case "call.present":
+        if (frame.action === "demo") {
+          if (this.deps.hub.callSockets.get(callId) === socket && Number.isSafeInteger(frame.floorVersion) &&
+              typeof frame.id === "string" && frame.id.length <= 64 && validDemoInput(frame.input)) {
+            this.deps.present?.(callId, { action: "demo", floorVersion: frame.floorVersion, id: frame.id, input: frame.input });
+          }
+          return;
+        }
         if (this.deps.hub.callSockets.get(callId) === socket && Number.isSafeInteger(frame.floorVersion) &&
             ["sync", "pause", "resume", "stop"].includes(str(frame.action))) {
-          this.deps.present?.(callId, { action: frame.action, floorVersion: frame.floorVersion, id: str(frame.id).slice(0, 64) });
+          this.deps.present?.(callId, { action: frame.action, floorVersion: frame.floorVersion, id: str(frame.id).slice(0, 64),
+            ...(frame.action === "resume" && frame.interactive === true ? { interactive: true } : {}) });
+        }
+        if (this.deps.hub.callSockets.get(callId) === socket && validSelection(frame)) {
+          const { action, floorVersion, id, rev, layer, object } = frame;
+          this.deps.present?.(callId, { action, floorVersion, id, rev, layer, object });
         }
         return;
       case "call.switch":

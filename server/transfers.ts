@@ -73,7 +73,8 @@ export type TransfersDeps = {
 };
 
 export type TransferInput = { target?: unknown; thread?: unknown; note?: unknown };
-export type Transferred = { text: string; callId: string; to: CallPeer };
+type Destination = Omit<CallPeer, "environment"> & { environment?: { name: string; url?: string } };
+export type Transferred = { text: string; callId: string; to: Destination };
 
 type Target = { kind: "local"; agentId: string; intro?: string[]; done?(): void } | { kind: "remote"; env: Environment; agentId: string | null };
 

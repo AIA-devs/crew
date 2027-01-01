@@ -48,6 +48,11 @@ public enum SecretResult: Hashable, Sendable {
     }
 }
 
+private struct SubscriptionWaiter {
+    let continuation: CheckedContinuation<SubscriptionResult, Never>
+    let timer: Task<Void, Never>
+}
+
 private struct SecretWaiter {
     let continuation: CheckedContinuation<SecretResult, Never>
     let timer: Task<Void, Never>
@@ -98,6 +103,7 @@ public struct ConnectionSettings: Hashable, Sendable {
     public var stalledAfter: TimeInterval = 35
     public var ackTimeout: TimeInterval = 45
     public var connectTimeout: TimeInterval = 15
+    public var subscriptionsTimeout: TimeInterval = 25
     public var secretTimeout: TimeInterval = 20
     public var agentTimeout: TimeInterval = 20
     public var createTimeout: TimeInterval = 90
@@ -144,6 +150,7 @@ public actor CrewConnection {
     private var nextWaiter = 0
     private var writeWaiters: [Int: WriteWaiter] = [:]
     private var nextWriteWaiter = 0
+    private var subscriptionWaiters: [String: SubscriptionWaiter] = [:]
     private var secretWaiters: [String: SecretWaiter] = [:]
     private var agentWaiters: [String: AgentWaiter] = [:]
     private var landings: [String: AgentLandingWait] = [:]
@@ -269,6 +276,18 @@ public actor CrewConnection {
         waiter.continuation.resume(returning: written)
     }
 
+    func drainCallWrites() async {
+        _ = await flushWrites(timeout: 3)
+    }
+
+    func sendFinalCallFrame(_ frame: ClientFrame) async -> Bool {
+        guard rawSend(frame) else { return false }
+        let current = transport
+        if await flushWrites(timeout: 3) { return true }
+        if transport === current { forceReconnect() }
+        return false
+    }
+
     public func setURL(_ url: URL, pending: [PendingSend]? = nil, forCall: Bool = false) {
         guard url != self.url else { return }
         if forCall || parkedOutboxes[url] != nil {
@@ -278,6 +297,10 @@ public actor CrewConnection {
             outbox = parkedOutboxes.removeValue(forKey: url) ?? Outbox()
             outbox.ackTimeout = settings.ackTimeout
         }
+        heldDiags.removeAll()
+        presence?.agentId = nil
+        memoryWatch = nil
+        treeWatch = false
         self.url = url
         if let pending {
             outbox.dropPendingTexts()
@@ -591,6 +614,29 @@ public actor CrewConnection {
         waiter.continuation.resume(returning: result)
     }
 
+    public func subscriptions(_ request: SubscriptionRequest, server: URL) async -> SubscriptionResult {
+        guard url == server, state.isLive, isOpen, writer != nil else { return .offline }
+        let nonce = ClientID.make()
+        let timeout = settings.subscriptionsTimeout
+        return await withCheckedContinuation { continuation in
+            let timer = Task.detached { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                await self?.finishSubscriptions(nonce, with: .timedOut)
+            }
+            subscriptionWaiters[nonce] = SubscriptionWaiter(continuation: continuation, timer: timer)
+            if !rawSend(.subscriptions(nonce: nonce, request: request)) {
+                finishSubscriptions(nonce, with: .offline)
+            }
+        }
+    }
+
+    private func finishSubscriptions(_ nonce: String, with result: SubscriptionResult) {
+        guard let waiter = subscriptionWaiters.removeValue(forKey: nonce) else { return }
+        waiter.timer.cancel()
+        waiter.continuation.resume(returning: result)
+    }
+
     public func createAgent(_ request: NewAgentRequest) async -> AgentResult {
         await agentRequest(timeout: settings.createTimeout, agentId: nil, landing: .present) { nonce in
             .agentCreate(nonce: nonce, name: request.name, look: request.look, area: request.area, persona: request.persona, threadUrl: request.threadUrl)
@@ -801,6 +847,9 @@ public actor CrewConnection {
         for id in Array(writeWaiters.keys) {
             finishWrite(id, written: false)
         }
+        for nonce in Array(subscriptionWaiters.keys) {
+            finishSubscriptions(nonce, with: .dropped)
+        }
         for nonce in Array(secretWaiters.keys) {
             finishSecret(nonce, with: .dropped)
         }
@@ -908,6 +957,9 @@ public actor CrewConnection {
             outbox.ack(clientId: clientId, error: error, answered: answered, now: now())
             continuation.yield(.frame(frame))
             publish()
+            return
+        case .subscriptionsResult(let nonce, let result):
+            finishSubscriptions(nonce, with: result)
             return
         case .secretResult(let nonce, _, let ok, let error):
             finishSecret(nonce, with: ok ? .ok : .rejected(error ?? SecretResult.notSaved))

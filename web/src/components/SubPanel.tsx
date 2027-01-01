@@ -136,11 +136,9 @@ export function SubPanel({ agent, messages, voices, now, open, overlay, agendaRe
         <header className="panel-head">
           <h2 className="panel-title">Sub-agents</h2>
           <span className="pill">{active.length} active</span>
-          {overlay && (
-            <button type="button" className="icon-btn small" onClick={onClose} aria-label="Hide sub-agents">
-              <CloseIcon size={16} />
-            </button>
-          )}
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Hide sub-agents" title="Hide sub-agents">
+            <CloseIcon size={18} />
+          </button>
         </header>
         <div className="panel-scroll" ref={scroller} inert={sheet.open}>
           <Agenda key={agent.id} agent={agent} now={now} phone={false} flash={agendaRequest} />
@@ -160,7 +158,7 @@ export function SubPanel({ agent, messages, voices, now, open, overlay, agendaRe
   );
 }
 
-export function AgentInfo({ agent, messages, voices, now, inCall, onBack, onCall }: { agent: AgentView; messages: Message[]; voices: VoiceView[]; now: number; inCall: boolean; onBack: () => void; onCall: (from: Element | null) => void }) {
+export function AgentInfo({ agent, messages, voices, now, inCall, callBusy, onBack, onCall }: { agent: AgentView; messages: Message[]; voices: VoiceView[]; now: number; inCall: boolean; callBusy: boolean; onBack: () => void; onCall: (from: Element | null) => void }) {
   const { active } = useSubs(agent, messages);
   const sheet = useVoiceSheet(agent.id, true);
   const link = safeUrl(agent.link);
@@ -185,7 +183,7 @@ export function AgentInfo({ agent, messages, voices, now, inCall, onBack, onCall
           </p>
         </div>
         <div className="info-actions">
-          <button type="button" className="info-tile" onClick={(e) => onCall(e.currentTarget)} disabled={inCall}>
+          <button type="button" className="info-tile" onClick={(e) => onCall(e.currentTarget)} disabled={callBusy}>
             <PhoneIcon size={22} strokeWidth={2} />
             <span>Call</span>
           </button>

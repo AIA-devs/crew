@@ -27,6 +27,8 @@ export type LaunchedThread = T3Thread & { launcherThreadId: string };
 
 export type WorkFolder = { threadId: string; path: string; parents: string[] };
 
+export type ProjectRoute = { root: string; name: string; instanceId: string | null; model?: string | null };
+
 export type T3Request = { id: string; kind: string; createdAt: string; payload: unknown };
 
 export type T3Limit = { resetAt: string | null; message: string };
@@ -95,30 +97,71 @@ export function toSecret(id: string, threadId: string, runId: string | null, pay
   };
 }
 
-export type StartInput = { projectRoot: string; message: string; title: string; model?: string; provider?: string; effort?: string; worktreeBase?: string; branch?: string };
+export type StartInput = { projectRoot: string; message: string; title: string; model?: string; provider?: string; effort?: string; effortOption?: "reasoningEffort" | "effort"; worktreeBase?: string; branch?: string };
 
 export type ModelSelection = { instanceId: string; model: string; options?: { id: string; value: unknown }[] };
 
-export type T3Instance = { id: string; driver: string; name: string; home: string | null };
+export type T3Instance = {
+  id: string; driver: string; name: string; home: string | null;
+  enabled?: boolean;
+  activeInProject?: true;
+  hiddenModels?: string[];
+  usageDenied?: boolean;
+  customAuth?: boolean;
+};
+
+export type T3UsageSnapshot = { providers: unknown[]; sources: unknown[]; modelCapabilityProfiles?: Record<string, unknown> };
 
 export const CLAUDE_DRIVER = "claudeAgent";
+export const MODEL_NOT_SENT = "Crew could not apply the selected account or model. The message was not sent.";
 
 export const BUILT_IN_INSTANCES: readonly T3Instance[] = [
   { id: "claudeAgent", driver: CLAUDE_DRIVER, name: "Claude", home: null },
   { id: "codex", driver: "codex", name: "Codex", home: null },
 ];
 
-export function parseInstances(settings: unknown, expand: (path: string) => string): T3Instance[] {
+export function parseInstances(settings: unknown, expand: (path: string) => string, projectId?: string | null, includeDisabled = false): T3Instance[] {
   const found = new Map<string, T3Instance>(BUILT_IN_INSTANCES.map((instance) => [instance.id, instance]));
-  const raw = settings !== null && typeof settings === "object" ? (settings as Record<string, unknown>).providerInstances : null;
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return [...found.values()];
-  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!id || value === null || typeof value !== "object" || Array.isArray(value)) continue;
-    const item = value as Record<string, unknown>;
-    if (typeof item.driver !== "string" || !item.driver || item.enabled === false) continue;
-    const config = item.config !== null && typeof item.config === "object" ? (item.config as Record<string, unknown>) : {};
+  const record = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const root = record(settings);
+  const projects = record(root.projectSettingsOverrides);
+  const overrides = projectId ? record(record(projects[projectId]).providerInstances) : {};
+  const active = new Set<string>();
+  if (includeDisabled && !projectId) {
+    for (const project of Object.values(projects)) {
+      for (const [id, override] of Object.entries(record(record(project).providerInstances))) {
+        if (record(override).enabled === true) active.add(id);
+      }
+    }
+  }
+  const instances = record(root.providerInstances);
+  const ids = new Set([...found.keys(), ...Object.keys(instances)]);
+  const optIn = new Set(["cursor", "githubCopilot", "fx", "kiro", "muse", "pi", "opencode", "antigravity"]);
+  for (const id of ids) {
+    const item = record(instances[id]);
+    const builtin = found.get(id);
+    const driver = typeof item.driver === "string" && item.driver || builtin?.driver;
+    if (!id || !driver) continue;
+    const config = record(item.config);
+    const override = record(overrides[id]).enabled;
+    const global = item.enabled !== false && config.enabled !== false
+      && (item.enabled === true || config.enabled === true || !optIn.has(driver));
+    const enabled = driver !== "grok" && (typeof override === "boolean" ? override : global);
+    if (!enabled && !includeDisabled) {
+      found.delete(id);
+      continue;
+    }
     const home = typeof config.homePath === "string" && config.homePath.trim() ? expand(config.homePath.trim()) : null;
-    found.set(id, { id, driver: item.driver, name: typeof item.displayName === "string" && item.displayName.trim() ? item.displayName.trim() : id, home });
+    const hidden = record(record(root.providerModelPreferences)[id]).hiddenModels;
+    const environment = Array.isArray(item.environment) ? item.environment : Object.keys(record(item.environment));
+    found.set(id, {
+      id, driver, name: typeof item.displayName === "string" && item.displayName.trim() ? item.displayName.trim() : builtin?.name ?? id, home,
+      ...(!enabled ? { enabled: false } : {}),
+      ...(!enabled && active.has(id) && driver !== "grok" ? { activeInProject: true as const } : {}),
+      ...(Array.isArray(hidden) ? { hiddenModels: hidden.filter((model): model is string => typeof model === "string") } : {}),
+      ...(item.usageAccess === "denied" ? { usageDenied: true } : {}),
+      ...(environment.length || config.apiKey || config.authMethod || config.baseUrl ? { customAuth: true } : {}),
+    });
   }
   return [...found.values()];
 }
@@ -142,8 +185,9 @@ export type SendOutcome = { runId: string; delivery: string; messageId?: string;
 export type StartResult = { threadId: string; runId: string; link: string; selectionError?: string };
 
 export function wantedSelection(input: StartInput): ModelSelection | null {
-  if (!input.model || !input.effort) return null;
-  return { instanceId: input.provider || "claudeAgent", model: input.model, options: [{ id: "effort", value: input.effort }] };
+  if (!input.model || (!input.effort && !input.effortOption)) return null;
+  const options = input.effort ? [{ id: input.effortOption ?? "effort", value: input.effort }] : [];
+  return { instanceId: input.provider || "claudeAgent", model: input.model, options };
 }
 
 export function sameSelection(a: ModelSelection | null, b: ModelSelection | null): boolean {
@@ -164,7 +208,7 @@ export interface T3 {
   thread(threadId: string): T3Thread | null;
   runs(threadId: string, afterOrdinal?: number): T3Run[];
   latestRun(threadId: string): T3Run | null;
-  ranOn?(threadId: string): string | null;
+  ranOn?(threadId: string, runId?: string): string | null;
   ranInstances?(threadId: string): string[];
   sessions?(threadId: string): T3Session[];
   userInputs?(threadId: string, runId?: string): T3Message[];
@@ -190,6 +234,7 @@ export interface T3 {
   backgroundTaskList?(threadId: string): T3BackgroundTask[];
   threadSenders?(threadId: string, since: string): T3Sender[];
   projectIdForRoot(root: string): string | null;
+  projectRoutes?(): ProjectRoute[];
   projectRootForThread?(threadId: string): string | null;
   addProject?(root: string, title: string): Promise<{ projectId: string | null }>;
   interruptReason(runId: string): string | null;
@@ -200,7 +245,9 @@ export interface T3 {
   runActivity(runId: string): { at: string; text: string } | null;
   latestTurnItem(runId: string): T3TurnItem | null;
   findThread(query: { projectRoot: string; title: string; since: string }): T3Thread | null;
-  instances?(): T3Instance[] | null;
+  instances?(projectId?: string | null, includeDisabled?: boolean): T3Instance[] | null;
+  cachedProviderUsage?(): Promise<T3UsageSnapshot>;
+  cachedProviderModels?(): Promise<T3UsageSnapshot>;
   setSelection?(threadId: string, selection: ModelSelection): Promise<void>;
   launchedThreads(query: { projectRoot: string; since: string }): LaunchedThread[];
   workFolders?(): WorkFolder[];

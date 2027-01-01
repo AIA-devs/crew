@@ -224,7 +224,7 @@ struct MacCallStripRow: View {
     }
 
     private var since: Date? {
-        CallClock.since(session, calls: model.state.calls)
+        CallClock.since(session, calls: model.calls.line.state.calls)
     }
 
     private func accessibility(name: String) -> String {
@@ -247,12 +247,13 @@ struct MacSidebarHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 8) {
-                ChatListHeader(summary: summary, sleep: sleep, usage: model.state.isLive && !model.state.usage.isEmpty, wake: wake)
+                ChatListHeader(summary: summary, sleep: sleep, usage: model.state.isLive, wake: wake)
                 if model.serverURL != nil && !model.state.isLive {
                     ConnIndicator(status: model.state.link, hint: true)
                         .padding(.top, 10)
                 }
             }
+            MeetingsEntry()
             EnvironmentSwitch()
             HStack(spacing: 4) {
                 MacSearchField(query: $query, focused: $searching)

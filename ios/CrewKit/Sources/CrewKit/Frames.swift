@@ -34,6 +34,8 @@ public enum ServerFrame: Hashable, Sendable {
     case inbox([InboxItem])
     case todos([TodoItem])
     case usage([UsageMeter])
+    case subscriptionsResult(nonce: String, result: SubscriptionResult)
+    case subscriptionsChanged
     case memory(agentId: String, view: MemoryView?)
     case tree(FlockTree)
     case voices([VoiceView])
@@ -64,6 +66,8 @@ public enum ServerFrame: Hashable, Sendable {
         case .inbox: return "inbox"
         case .todos: return "todos"
         case .usage: return "usage"
+        case .subscriptionsResult: return "subscriptions.result"
+        case .subscriptionsChanged: return "subscriptions.changed"
         case .memory: return "memory"
         case .tree: return "tree"
         case .voices: return "voices"
@@ -114,6 +118,15 @@ private struct RawFrame: Decodable {
         let c = try decoder.container(keyedBy: Keys.self)
         let type = c.lenient(String.self, .t) ?? ""
         at = c.lenient(String.self, .at)
+        if type == "subscriptions.result", let nonce = c.lenient(String.self, .nonce), !nonce.isEmpty {
+            if c.lenient(Bool.self, .ok) == true, let view = try? Subscriptions(from: decoder) {
+                frame = .subscriptionsResult(nonce: nonce, result: .loaded(view))
+            } else {
+                let error = c.lenient(String.self, .error) ?? "Crew could not confirm the settings. Refresh to check."
+                frame = .subscriptionsResult(nonce: nonce, result: .failed(error))
+            }
+            return
+        }
         if type == "call.presentation" {
             frame = .callPresentation(try PresentationFrame(from: decoder))
             return
@@ -144,6 +157,8 @@ private struct RawFrame: Decodable {
             return c.lenient([Lossy<InboxItem>].self, .items).map { .inbox($0.compactMap(\.value)) }
         case "todos":
             return c.lenient([Lossy<TodoItem>].self, .items).map { .todos($0.compactMap(\.value)) }
+        case "subscriptions.changed":
+            return .subscriptionsChanged
         case "usage":
             return c.lenient([Lossy<UsageMeter>].self, .meters).map { .usage($0.compactMap(\.value)) }
         case "memory":
@@ -294,7 +309,7 @@ public enum ClientFrame: Hashable, Sendable {
     case send(agentId: String, text: String, clientId: String, replyTo: Int? = nil, attachments: [String] = [])
     case answer(agentId: String, questionId: String, value: String, clientId: String)
     case voiceMessage(agentId: String, mime: String, clientId: String, questionId: String?, replyTo: Int? = nil, attachments: [String] = [])
-    case callStart(agentId: String, clientId: String?, ticket: String? = nil)
+    case callStart(agentId: String, clientId: String?, ticket: String? = nil, participants: [SwitchTarget] = [])
     case callAccept(callId: String)
     case callDecline(callId: String)
     case callEnd(callId: String)
@@ -308,7 +323,9 @@ public enum ClientFrame: Hashable, Sendable {
     case meetingUtterance(callId: String, stream: String, floorVersion: Int, sound: PhraseSound? = nil)
     case callDiag(agentId: String, callId: String, event: String, detail: String)
     case callSwitch(callId: String, to: SwitchTarget, clientId: String)
+    case callDrawingSelection(callId: String, floorVersion: Int, id: String, rev: Int, selection: LiveDrawing.Selection?)
     case callPresent(callId: String, floorVersion: Int, id: String?, action: PresentationAction)
+    case demoInput(callId: String, floorVersion: Int, id: String, epoch: Int, input: DemoInput)
     case read(agentId: String)
     case pong
     case alive
@@ -329,6 +346,7 @@ public enum ClientFrame: Hashable, Sendable {
     case treeWatch(on: Bool)
     case inboxRefresh
     case usageRefresh
+    case subscriptions(nonce: String, request: SubscriptionRequest)
     case todoAdd(title: String, clientId: String? = nil)
     case todoSet(id: String, done: Bool?, title: String?)
     case todoRemove(id: String)
@@ -343,7 +361,7 @@ public enum ClientFrame: Hashable, Sendable {
         case .send(_, _, let clientId, _, _): return clientId
         case .answer(_, _, _, let clientId): return clientId
         case .voiceMessage(_, _, let clientId, _, _, _): return clientId
-        case .callStart(_, let clientId, _): return clientId
+        case .callStart(_, let clientId, _, _): return clientId
         case .callSwitch(_, _, let clientId): return clientId
         case .memoryFix(_, _, _, _, let clientId): return clientId
         case .todoAdd(_, let clientId): return clientId
@@ -372,7 +390,7 @@ public enum ClientFrame: Hashable, Sendable {
         case .send(let agentId, let text, _, let replyTo, let attachments): return .send(agentId: agentId, text: text, clientId: clientId, replyTo: replyTo, attachments: attachments)
         case .answer(let agentId, let questionId, let value, _): return .answer(agentId: agentId, questionId: questionId, value: value, clientId: clientId)
         case .voiceMessage(let agentId, let mime, _, let questionId, let replyTo, let attachments): return .voiceMessage(agentId: agentId, mime: mime, clientId: clientId, questionId: questionId, replyTo: replyTo, attachments: attachments)
-        case .callStart(let agentId, _, let ticket): return .callStart(agentId: agentId, clientId: clientId, ticket: ticket)
+        case .callStart(let agentId, _, let ticket, let participants): return .callStart(agentId: agentId, clientId: clientId, ticket: ticket, participants: participants)
         case .callSwitch(let callId, let to, _): return .callSwitch(callId: callId, to: to, clientId: clientId)
         case .memoryFix(let agentId, let itemId, let action, let text, _): return .memoryFix(agentId: agentId, itemId: itemId, action: action, text: text, clientId: clientId)
         case .todoAdd(let title, _): return .todoAdd(title: title, clientId: clientId)
@@ -395,10 +413,11 @@ public enum ClientFrame: Hashable, Sendable {
             if let replyTo, questionId == nil { object["replyTo"] = .number(Double(replyTo)) }
             if !attachments.isEmpty, questionId == nil { object["attachments"] = .array(attachments.map { .string($0) }) }
             return .object(object)
-        case .callStart(let agentId, let clientId, let ticket):
+        case .callStart(let agentId, let clientId, let ticket, let participants):
             var object: [String: JSONValue] = ["t": "call.start", "agentId": .string(agentId), "meeting": .bool(true)]
             if let clientId { object["clientId"] = .string(clientId) }
             if let ticket { object["ticket"] = .string(ticket) }
+            if !participants.isEmpty { object["participants"] = .array(participants.map(\.json)) }
             return .object(object)
         case .callAccept(let callId):
             return ["t": "call.accept", "callId": .string(callId), "meeting": .bool(true)]
@@ -435,10 +454,18 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "call.diag", "agentId": .string(agentId), "callId": .string(callId), "event": .string(event), "detail": .string(detail)]
         case .callSwitch(let callId, let to, let clientId):
             return ["t": "call.switch", "callId": .string(callId), "to": to.json, "clientId": .string(clientId)]
+        case .callDrawingSelection(let callId, let floorVersion, let id, let rev, let selection):
+            return ["t": "call.present", "action": "select", "callId": .string(callId),
+                    "floorVersion": .number(Double(floorVersion)), "id": .string(id), "rev": .number(Double(rev)),
+                    "layer": JSONValue(selection?.layer), "object": selection.map { .number(Double($0.object)) } ?? .null]
         case .callPresent(let callId, let floorVersion, let id, let action):
             var object: [String: JSONValue] = ["t": "call.present", "callId": .string(callId), "floorVersion": .number(Double(floorVersion)), "action": .string(action.rawValue)]
             if let id { object["id"] = .string(id) }
+            if action == .resume { object["interactive"] = true }
             return .object(object)
+        case .demoInput(let callId, let floorVersion, let id, let epoch, let input):
+            return ["t": "call.present", "callId": .string(callId), "floorVersion": .number(Double(floorVersion)),
+                    "id": .string(id), "action": "demo", "input": input.json(epoch: epoch)]
         case .read(let agentId):
             return ["t": "read", "agentId": .string(agentId)]
         case .pong:
@@ -493,6 +520,8 @@ public enum ClientFrame: Hashable, Sendable {
             return ["t": "tree.watch", "on": .bool(on)]
         case .inboxRefresh:
             return ["t": "inbox.refresh"]
+        case .subscriptions(let nonce, let request):
+            return request.json(nonce: nonce)
         case .usageRefresh:
             return ["t": "usage.refresh"]
         case .todoAdd(let title, let clientId):

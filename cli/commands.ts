@@ -151,7 +151,7 @@ export const commandTable = (owner: string): Command[] => [
     values: ["on", "say"],
     help: `  crew demo list | start <test app>      start returns --on <share> for subsequent commands
   crew demo --on <share> inspect | click <label> | fill <label> <test value>
-  crew demo --on <share> scroll up|down | reload | pause | resume | stop`,
+  crew demo --on <share> scroll up|down | back | forward | reload | pause | resume | stop`,
   },
   {
     names: ["meeting invite"],
@@ -327,7 +327,14 @@ export const commandTable = (owner: string): Command[] => [
   },
   {
     names: ["model"],
-    help: `  crew model opus|fable                   your model, from your next message on`,
+    help: `  crew model                              show your thread model, next model and choices
+  crew model <choice>                     use an exact listed ID for the next turn if the owner allows it
+  crew model opus|fable                   Claude shortcuts when listed`,
+  },
+  {
+    names: ["voice"],
+    help: `  crew voice                              show your voice and available voice IDs
+  crew voice <id>                         set your voice for new speech if the owner allows it`,
   },
   {
     names: ["reset"],

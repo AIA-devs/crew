@@ -1968,7 +1968,7 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string):
       return json(res, 200, { ok: !!c });
     }
     case "/__mock/broadcast":
-      broadcast(body);
+      for (const frame of Array.isArray(body) ? body : [body]) broadcast(frame);
       return json(res, 200, { ok: true });
     case "/__mock/drop":
       for (const ws of clients) ws.terminate();

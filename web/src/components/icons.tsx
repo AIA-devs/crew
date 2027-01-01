@@ -66,6 +66,7 @@ export const WifiOffIcon = stroke(["M12 20h.01", "M8.5 16.43a5 5 0 0 1 7 0", "M2
 export const SparkleIcon = stroke(["M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"]);
 export const ClockIcon = stroke(["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 6v6l4 2"]);
 export const SettingsIcon = stroke(["M4 21v-7", "M4 10V3", "M12 21v-9", "M12 8V3", "M20 21v-5", "M20 12V3", "M2 14h4", "M10 8h4", "M18 16h4"]);
+export const GaugeIcon = stroke(["M4 19a10 10 0 1 1 16 0H4Z", "M12 14l4-5"]);
 export const RefreshIcon = stroke(["M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8", "M21 3v5h-5", "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16", "M8 16H3v5"]);
 export const SunIcon = stroke(["M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M12 2v2", "M12 20v2", "M4.93 4.93l1.41 1.41", "M17.66 17.66l1.41 1.41", "M2 12h2", "M20 12h2", "M6.34 17.66l-1.41 1.41", "M19.07 4.93l-1.41 1.41"]);
 export const MoonIcon = stroke(["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"]);

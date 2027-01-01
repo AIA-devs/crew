@@ -6,6 +6,9 @@ struct AgentPanelView: View {
     let agentId: String
     var inspector: Bool = false
     @Environment(CrewModel.self) private var model
+    #if targetEnvironment(macCatalyst)
+    @Environment(MacRouter.self) private var router
+    #endif
     @State private var editing: Bool = false
     @State private var heroVisible: Bool = true
 
@@ -13,6 +16,27 @@ struct AgentPanelView: View {
         if inspector {
             page
                 .toolbar(.hidden, for: .navigationBar)
+                #if targetEnvironment(macCatalyst)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    HStack {
+                        Text(model.agentName(agentId))
+                            .font(.crew(.headline))
+                            .lineLimit(1)
+                        Spacer()
+                        Button { router.toggleInfo() } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .buttonStyle(MacIconButtonStyle())
+                        .accessibilityLabel("Close the agent page")
+                        .help("Close the agent page")
+                    }
+                    .padding(.leading, 16)
+                    .padding(.trailing, 8)
+                    .frame(height: 44)
+                    .barBackground()
+                    .hairline(.bottom)
+                }
+                #endif
         } else {
             page
                 .navigationTitle(model.agentName(agentId))
@@ -264,10 +288,10 @@ struct AgentPageList: View {
 
     private var callTile: some View {
         let session: CallSession? = model.calls.session
-        let mine: Bool = session?.agentId == agent.id
-        let busy: Bool = session != nil && !mine
+        let mine: Bool = session?.agentId == agent.id && model.calls.line.socket == model.serverURL
+        let busy = !model.canCall(agentId: agent.id)
         return Button {
-            call()
+            model.call(agentId: agent.id)
         } label: {
             AgentActionTile(systemImage: "phone.fill", title: mine ? "In a call" : "Call")
         }
@@ -275,26 +299,6 @@ struct AgentPageList: View {
         .disabled(busy)
         .opacity(busy ? 0.45 : 1)
         .accessibilityLabel(mine ? "Open the call" : "Call \(agent.name)")
-    }
-
-    private func call() {
-        let calls: CallController = model.calls
-        let agentId: String = agent.id
-        if let session = calls.session, session.agentId == agentId {
-            calls.maximize()
-            return
-        }
-        if let live = calls.liveCall(agentId: agentId) {
-            if live.status == .ringing && live.direction == .outgoing {
-                calls.accept(live)
-                return
-            }
-            if live.status == .active {
-                calls.rejoin(live)
-                return
-            }
-        }
-        calls.start(agentId: agentId)
     }
 
     private var agendaSection: some View {

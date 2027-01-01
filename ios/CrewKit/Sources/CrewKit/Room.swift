@@ -28,6 +28,7 @@ public struct RoomSeat: Codable, Hashable, Sendable {
     public var look: Look?
     public var environment: CallEnvironment?
     public var task: SeatTask?
+    public var taskOnly: Bool?
     public var state: SeatState
     public var leftAt: Double?
     public var handRaised: Bool?
@@ -50,7 +51,7 @@ public struct RoomSeat: Codable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case agentId, name, look, environment, task, state, leftAt, handRaised, handOrder
+        case agentId, name, look, environment, task, taskOnly, state, leftAt, handRaised, handOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -64,6 +65,7 @@ public struct RoomSeat: Codable, Hashable, Sendable {
         handOrder = c.lenient(Int.self, .handOrder)
         look = c.lenient(Look.self, .look) ?? c.lenient(String.self, .look).flatMap(Look.from(key:))
         environment = c.lenient(CallEnvironment.self, .environment)
+        taskOnly = c.lenient(Bool.self, .taskOnly)
         task = c.lenient(SeatTask.self, .task).flatMap { $0.threadId.isEmpty ? nil : $0 }
         state = c.lenient(SeatState.self, .state) ?? .left
         leftAt = c.lenient(Double.self, .leftAt).flatMap { $0.isFinite ? $0 : nil }
@@ -88,6 +90,7 @@ public struct RoomSeat: Codable, Hashable, Sendable {
             handRaised: value["handRaised"]?.boolValue,
             handOrder: value["handOrder"]?.intValue
         )
+        taskOnly = value["taskOnly"]?.boolValue
     }
 
     public static func room(_ seats: [RoomSeat]) -> [RoomSeat] {
@@ -149,6 +152,17 @@ public struct MeetingFloor: Codable, Hashable, Sendable {
     public var activeSpeaker: RoomSeat
     public var pendingSpeaker: RoomSeat?
     public var participants: [RoomSeat]
+
+    func matches(_ speaker: RoomSeat?, version: Int?) -> Bool {
+        guard version == floorVersion else { return false }
+        guard let speaker else { return true }
+        return speaker.agentId == activeSpeaker.agentId &&
+            speaker.environment?.name.lowercased() == activeSpeaker.environment?.name.lowercased()
+    }
+
+    func matches(_ line: TranscriptLine) -> Bool {
+        matches(line.speaker, version: line.floorVersion ?? (line.speaker == nil ? 1 : floorVersion))
+    }
 
     public init(roomId: String, floorVersion: Int, revision: Int, activeSpeaker: RoomSeat, pendingSpeaker: RoomSeat? = nil, participants: [RoomSeat], scopes: [MeetingScope]? = nil) {
         self.scopes = scopes

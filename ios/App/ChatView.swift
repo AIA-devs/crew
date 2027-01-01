@@ -401,7 +401,6 @@ struct ChatTopBar: View {
         #if targetEnvironment(macCatalyst)
         VStack(spacing: 0) {
             MacChatHeader(agentId: agentId)
-            MacCallStrip()
             if finder.shown {
                 MacFindBar(finder: finder, onStep: onStep)
             }
@@ -412,7 +411,6 @@ struct ChatTopBar: View {
         #else
         VStack(spacing: 6) {
             ChatHeader(agentId: agentId)
-            CallBar()
             ConnectionBanner()
         }
         .background(alignment: .top) {

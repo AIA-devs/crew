@@ -4,6 +4,7 @@ import UserNotifications
 import CrewKit
 
 struct SettingsView: View {
+    let changeServer: (URL) -> Void
     @Environment(CrewModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -301,8 +302,9 @@ struct SettingsView: View {
         if text.isEmpty || text == model.serverURL?.absoluteString {
             return true
         }
-        if model.setServerURL(text) {
-            urlText = model.serverURL?.absoluteString ?? text
+        if let url = ServerAddress.parse(text) {
+            changeServer(url)
+            urlText = url.absoluteString
             return true
         }
         invalid = true

@@ -183,10 +183,15 @@ async function run(command: string, parsed: Parsed): Promise<string> {
     case "call":
       return call("call", { reason: requireFlag(parsed, "reason") });
     case "model": {
+      if (!positional.length) return call("model", {});
       const model = positional[0];
-      if (model !== "opus" && model !== "fable") throw new CliError("usage: crew model opus|fable");
+      if (positional.length !== 1 || !model) throw new CliError("usage: crew model <choice>");
       return call("model", { model });
     }
+    case "voice":
+      if (!positional.length) return call("voice", {});
+      if (positional.length !== 1 || !positional[0]) throw new CliError("usage: crew voice <id>");
+      return call("voice", { voiceId: positional[0] });
     case "reset":
       return call("reset", { reason: requireFlag(parsed, "reason") });
     case "status":

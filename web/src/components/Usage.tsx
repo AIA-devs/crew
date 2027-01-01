@@ -5,7 +5,8 @@ import type { UsageMeter } from "../types.ts";
 import { checkedLine, meterLabel, percentLabel, placeUsage, resetLabel, spentDelta, spentLine, usedLabel, type UsagePlace } from "../usage.ts";
 import { useNow } from "../useNow.ts";
 import { cls } from "../util.ts";
-import { SparkleFillIcon, WaveformIcon } from "./icons.tsx";
+import { SubscriptionDialog } from "./Subscriptions.tsx";
+import { ChevronRightIcon, GaugeIcon, SparkleFillIcon, WaveformIcon } from "./icons.tsx";
 
 type Mode = "open" | "rail" | "phone";
 
@@ -33,7 +34,7 @@ function Indicator({ meter, mode }: { meter: UsageMeter; mode: Mode }) {
   );
 }
 
-function Details({ meters, place, popRef }: { meters: UsageMeter[]; place: UsagePlace; popRef: RefObject<HTMLDivElement | null> }) {
+function Details({ meters, place, popRef, manage }: { manage: () => void; meters: UsageMeter[]; place: UsagePlace; popRef: RefObject<HTMLDivElement | null> }) {
   const now = useNow(10_000);
   return createPortal(
     <div ref={popRef} className={cls("settings-menu", "usage-pop", `from-${place.placement}`)} style={place.style} role="dialog" aria-label="Usage" tabIndex={-1}>
@@ -68,6 +69,7 @@ function Details({ meters, place, popRef }: { meters: UsageMeter[]; place: Usage
           <p className="usage-line is-checked">{checkedLine(m, now)}</p>
         </section>
       ))}
+      <button type="button" className="subscription-link" onClick={manage}>Subscriptions &amp; birds <ChevronRightIcon size={16} /></button>
     </div>,
     document.body
   );
@@ -75,6 +77,7 @@ function Details({ meters, place, popRef }: { meters: UsageMeter[]; place: Usage
 
 export function UsageButton({ meters, mode }: { meters: UsageMeter[]; mode: Mode }) {
   const [open, setOpen] = useState(false);
+  const [managing, setManaging] = useState(false);
   const [place, setPlace] = useState<UsagePlace | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
@@ -114,7 +117,7 @@ export function UsageButton({ meters, mode }: { meters: UsageMeter[]; mode: Mode
         e.preventDefault();
         setOpen(false);
         button.current?.focus();
-      } else if (e.key === "Tab" && pop.current?.contains(document.activeElement)) {
+      } else if (e.key === "Tab" && (e.shiftKey || document.activeElement !== pop.current)) {
         setOpen(false);
         button.current?.focus();
       }
@@ -127,7 +130,10 @@ export function UsageButton({ meters, mode }: { meters: UsageMeter[]; mode: Mode
     };
   }, [open]);
 
-  if (!shown) return null;
+  const manage = () => {
+    setOpen(false);
+    setManaging(true);
+  };
 
   const toggle = () => {
     if (!open) client.refreshUsage();
@@ -136,12 +142,16 @@ export function UsageButton({ meters, mode }: { meters: UsageMeter[]; mode: Mode
 
   return (
     <>
-      <button ref={button} type="button" className={cls("usage", open && "is-open")} onClick={toggle} aria-haspopup="dialog" aria-expanded={open}>
+      <button ref={button} type="button" className={shown ? cls("usage", open && "is-open") : "icon-btn small"}
+        onClick={shown ? toggle : manage} aria-haspopup="dialog" aria-expanded={open || managing}
+        title={shown ? "Usage, subscriptions & birds" : "Subscriptions & birds"} aria-label={shown ? undefined : "Subscriptions & birds"}>
+        {!shown && <GaugeIcon size={18} />}
         {meters.map((m) => (
           <Indicator key={m.id} meter={m} mode={mode} />
         ))}
       </button>
-      {open && place && <Details meters={meters} place={place} popRef={pop} />}
+      {open && place && <Details meters={meters} place={place} popRef={pop} manage={manage} />}
+      {managing && <SubscriptionDialog close={() => { setManaging(false); requestAnimationFrame(() => button.current?.focus({ preventScroll: true })); }} />}
     </>
   );
 }

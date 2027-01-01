@@ -13,11 +13,15 @@ final class CrewModel {
     static let environmentsKey = "crew.environments"
 
     private(set) var state: CrewState = CrewState()
-    private(set) var outbox: [OutboxItem] = []
+    private var browsingOutbox: [OutboxItem] = []
+    var outbox: [OutboxItem] {
+        state.visibleOutbox(chat: browsingOutbox, calls: calls.line.outbox(on: serverURL))
+    }
     private(set) var serverURL: URL?
     private(set) var environments: [EnvironmentChoice] = []
     private(set) var openAgentId: String?
     private(set) var isForeground: Bool = true
+    private var requestingCallPermission = false
     private(set) var replyTargets: ReplyTargets = ReplyTargets()
     var questionRequest: CardLink?
     var composeOnOpen: String?
@@ -40,7 +44,9 @@ final class CrewModel {
     @ObservationIgnored private var cachedState: CrewState?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var environmentsTask: Task<Void, Never>?
-    @ObservationIgnored private var callHome: (server: URL, agentId: String)?
+    @ObservationIgnored private var callChat: ChatRequest?
+    @ObservationIgnored private var serverChanges = 0
+    @ObservationIgnored private var serverTask: Task<Void, Never>?
     @ObservationIgnored private var lifecycle: SocketLifecycle = SocketLifecycle()
     @ObservationIgnored private var parkTask: Task<Void, Never>?
     @ObservationIgnored private var cardSweep: CardSweep = CardSweep()
@@ -63,7 +69,8 @@ final class CrewModel {
             UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
         }
         serverURL = url
-        environments = Environments.stored(UserDefaults.standard.data(forKey: CrewModel.environmentsKey))
+        let initialServers = Environments.stored(UserDefaults.standard.data(forKey: CrewModel.environmentsKey))
+        environments = initialServers
         let draftStore: DraftStore? = DraftStore.applicationSupport()
         self.draftStore = draftStore
         #if DEBUG
@@ -76,7 +83,13 @@ final class CrewModel {
         savedDrafts = saved
         let connection = CrewConnection(url: url ?? ServerAddress.unset, pending: restored.pending)
         self.connection = connection
-        calls = CallController(connection: connection)
+        let historyKey = "crew.recentMeetings.v1"
+        let history = UserDefaults.standard.data(forKey: historyKey).flatMap { try? JSONDecoder().decode(MeetingHistory.self, from: $0) }
+        let line = MeetingLine(socket: url ?? ServerAddress.unset, servers: initialServers, history: history ?? MeetingHistory())
+        line.onHistory = { history in
+            UserDefaults.standard.set(try? JSONEncoder().encode(history), forKey: historyKey)
+        }
+        calls = CallController(line: line)
         if let url, let cached = store?.load(server: url.absoluteString) {
             state = cached
             cachedState = cached
@@ -85,17 +98,6 @@ final class CrewModel {
         restoreDrafts(restored)
         uploads.onChange = { [weak self] in
             self?.noteDraftChange()
-        }
-        calls.setServers(environments)
-        calls.setSocket(url)
-        calls.onArrived = { [weak self] (url: URL) in
-            self?.callArrived(url)
-        }
-        calls.onSwitchServer = { [weak self] (target: CallServerSwitch) in
-            self?.followCall(target)
-        }
-        calls.onReturnHome = { [weak self] () -> Task<Void, Never>? in
-            self?.returnFromCall()
         }
         terminateObserver = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] (_: Notification) in
             MainActor.assumeIsolated {
@@ -127,6 +129,7 @@ final class CrewModel {
         #endif
         let cached: CrewState? = cachedState
         let hasServer: Bool = serverURL != nil
+        let callConnection = calls.line.connection
         refreshEnvironments()
         Task {
             if let cached {
@@ -138,12 +141,14 @@ final class CrewModel {
             #endif
             if hasServer {
                 await connection.start()
+                await callConnection.start()
             }
         }
     }
 
     private func handle(_ event: CrewEvent) {
-        calls.handle(event)
+        if case .server = event { serverChanges -= 1 }
+        guard serverChanges == 0 else { return }
         #if targetEnvironment(macCatalyst)
         desk.handle(event)
         #endif
@@ -157,8 +162,12 @@ final class CrewModel {
             shares.note(snapshot.state)
             #endif
             state = snapshot.state
-            let outboxChanged: Bool = snapshot.outbox != outbox
-            outbox = snapshot.outbox
+            if let request = callChat, request.socket == serverURL, state.isLive {
+                callChat = nil
+                if state.agent(request.agentId) != nil { calls.chatRequest = request }
+            }
+            let outboxChanged: Bool = snapshot.outbox != browsingOutbox
+            browsingOutbox = snapshot.outbox
             LookArt.shared.setURLs(snapshot.state.artURLs(socket: serverURL))
             noteOutbox(snapshot.outbox)
             if outboxChanged {
@@ -189,10 +198,14 @@ final class CrewModel {
     }
 
     func callName(_ session: CallSession) -> String {
-        if let transfer = session.transfer, transfer.agentId == session.agentId, session.moving || state.agent(session.agentId) == nil {
+        if let transfer = session.transfer, transfer.agentId == session.agentId, session.moving || calls.line.state.agent(session.agentId) == nil {
             return transfer.to
         }
-        return agentName(session.agentId)
+        return callAgentName(session.agentId)
+    }
+
+    func callAgentName(_ agentId: String) -> String {
+        calls.line.state.agent(agentId)?.name ?? agentId
     }
 
     func openChat(_ agentId: String) {
@@ -234,6 +247,7 @@ final class CrewModel {
         parkTask?.cancel()
         parkTask = nil
         await connection.resume()
+        await calls.line.resume()
     }
 
     func endNotificationWork(inBackground: Bool) {
@@ -250,6 +264,8 @@ final class CrewModel {
             await connection.setPresence(visible: true, agentId: agentId)
             await connection.resume()
             await connection.reconnectNow()
+            await calls.line.resume()
+            await calls.line.connection.reconnectNow()
         }
         if let agentId {
             markRead(agentId)
@@ -261,7 +277,7 @@ final class CrewModel {
 
     @discardableResult
     private func parkIfIdle() -> Bool {
-        let callActive: Bool = calls.session != nil
+        let callActive: Bool = calls.session != nil || calls.line.preparing
         let ringing: Bool = !calls.ringing.isEmpty
         guard lifecycle.shouldPark(callActive: callActive, ringing: ringing) else { return false }
         parkTask?.cancel()
@@ -269,6 +285,7 @@ final class CrewModel {
         let assertion = BackgroundAssertion(name: "crew-park")
         parkTask = Task {
             _ = await connection.suspend(timeout: 3)
+            await calls.line.suspend()
             try? await Task.sleep(nanoseconds: 500_000_000)
             assertion.end()
         }
@@ -284,7 +301,10 @@ final class CrewModel {
         }
         if phase == .active {
             let connection = self.connection
-            Task { await connection.reconnectNow() }
+            Task {
+                await connection.reconnectNow()
+                await calls.line.connection.reconnectNow()
+            }
             if let agentId = openAgentId {
                 markRead(agentId)
             }
@@ -486,7 +506,7 @@ final class CrewModel {
         sending = []
         var pending: Outbox = Outbox()
         pending.restore(restored.pending)
-        outbox = pending.items
+        browsingOutbox = pending.items
         _ = seenOutbox.fresh(pending.items)
     }
 
@@ -504,7 +524,7 @@ final class CrewModel {
         draftTask?.cancel()
         draftTask = nil
         guard let draftStore, let server = serverURL?.absoluteString else { return }
-        let current: ServerDrafts = ServerDrafts.collect(texts: drafts, replies: replyTargets, uploads: uploads.drafts, outbox: outbox, sending: sending)
+        let current: ServerDrafts = ServerDrafts.collect(texts: drafts, replies: replyTargets, uploads: uploads.drafts, outbox: browsingOutbox, sending: sending)
         if current == savedDrafts.drafts(for: server) && !wait { return }
         savedDrafts.set(current, for: server)
         if wait {
@@ -516,7 +536,7 @@ final class CrewModel {
 
     private func settleSending() {
         guard !sending.isEmpty else { return }
-        let known: Set<String> = Set(outbox.map(\.clientId))
+        let known: Set<String> = Set(browsingOutbox.map(\.clientId))
         sending.removeAll { (send: PendingSend) -> Bool in
             known.contains(send.clientId) || state.messages(for: send.agentId).contains { $0.clientId == send.clientId }
         }
@@ -562,6 +582,7 @@ final class CrewModel {
             return
         }
         #endif
+        if calls.line.retry(clientId: clientId, on: serverURL) { return }
         let connection = self.connection
         Task { await connection.retry(clientId: clientId) }
     }
@@ -573,6 +594,7 @@ final class CrewModel {
             return
         }
         #endif
+        if calls.line.discard(clientId: clientId, on: serverURL) { return }
         let connection = self.connection
         Task { await connection.discard(clientId: clientId) }
     }
@@ -625,13 +647,14 @@ final class CrewModel {
     }
 
     func call(agentId: String) {
+        guard canCall(agentId: agentId) else { return }
         if let session = calls.session, session.agentId == agentId {
             calls.maximize()
             return
         }
         if let live = calls.liveCall(agentId: agentId) {
             if live.status == .ringing && live.direction == .outgoing {
-                calls.accept(live)
+                calls.accept(live, on: calls.line.socket)
                 return
             }
             if live.status == .active {
@@ -639,10 +662,26 @@ final class CrewModel {
                 return
             }
         }
-        calls.start(agentId: agentId)
+        guard MicPermission.current == .undetermined else {
+            calls.start(agentId: agentId)
+            return
+        }
+        let origin = serverURL
+        let chat = openAgentId
+        requestingCallPermission = true
+        Task { [weak self] in
+            _ = await MicPermission.request()
+            guard let self else { return }
+            self.requestingCallPermission = false
+            guard !Task.isCancelled, self.serverURL == origin, self.openAgentId == chat || self.openAgentId == agentId,
+                  UIApplication.shared.applicationState != .background, self.canCall(agentId: agentId),
+                  self.calls.session == nil, self.calls.incoming == nil, self.calls.liveCall(agentId: agentId) == nil else { return }
+            self.calls.start(agentId: agentId)
+        }
     }
 
     func canCall(agentId: String) -> Bool {
+        guard !requestingCallPermission, calls.line.socket == serverURL, !calls.line.preparing else { return false }
         guard let session = calls.session else { return true }
         return session.agentId == agentId
     }
@@ -698,21 +737,19 @@ final class CrewModel {
         await connection.restoreAgent(agentId: agentId)
     }
 
-    func setServerURL(_ text: String) -> Bool {
-        guard let url = ServerAddress.parse(text) else {
-            return false
-        }
-        callHome = nil
-        moveServer(to: url)
-        return true
-    }
-
-    @discardableResult
-    private func moveServer(to url: URL, save: Bool = true, forCall: Bool = false) -> Task<Void, Never>? {
-        if save { UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey) }
-        guard url != serverURL else { return nil }
+    func moveServer(to url: URL) {
+        UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
+        guard url != serverURL else { return }
         saveDrafts(wait: true)
         serverURL = url
+        serverChanges += 1
+        state = CrewState()
+        openAgentId = nil
+        callChat = nil
+        questionRequest = nil
+        composeOnOpen = nil
+        if currentEnvironment == nil { environments = [] }
+        calls.browse(url, servers: environments)
         saveTask?.cancel()
         saveTask = nil
         cachedState = nil
@@ -725,52 +762,31 @@ final class CrewModel {
         restoreDrafts(restored)
         let connection = self.connection
         let begin: Bool = started
-        let moved: Task<Void, Never> = Task {
-            await connection.setURL(url, pending: restored.pending, forCall: forCall)
+        let previous = serverTask
+        serverTask = Task {
+            await previous?.value
+            await connection.setURL(url, pending: restored.pending, forCall: true)
             if begin {
                 await connection.start()
             }
         }
         refreshEnvironments()
-        return moved
     }
 
     var currentEnvironment: EnvironmentChoice? {
         Environments.current(environments, socket: serverURL)
     }
 
+    func openCallChat(_ request: ChatRequest) {
+        guard let socket = request.socket else { return }
+        moveServer(to: socket)
+        callChat = request
+    }
+
     func switchEnvironment(_ choice: EnvironmentChoice) {
         guard choice.id != currentEnvironment?.id else { return }
-        _ = setServerURL(choice.socket.absoluteString)
-    }
-
-    private func followCall(_ target: CallServerSwitch) {
-        guard let url = ServerAddress.parse(target.socket.absoluteString) else {
-            callHome = nil
-            calls.refuseMove()
-            return
-        }
-        AppHealth.shared.crumb("call moves to another server")
-        callHome = serverURL.map { (server: $0, agentId: target.origin) }
-        if url == serverURL {
-            calls.serverChanged(url)
-        } else {
-            moveServer(to: url, save: false, forCall: true)
-        }
-        calls.chatRequest = ChatRequest(agentId: target.agentId)
-    }
-
-    private func callArrived(_ url: URL) {
-        guard url == serverURL else { return }
-        UserDefaults.standard.set(url.absoluteString, forKey: CrewModel.urlKey)
-    }
-
-    private func returnFromCall() -> Task<Void, Never>? {
-        guard let home = callHome else { return nil }
-        callHome = nil
-        AppHealth.shared.crumb("call returns to its server")
-        calls.chatRequest = ChatRequest(agentId: home.agentId)
-        return moveServer(to: home.server, forCall: true)
+        calls.minimize()
+        moveServer(to: choice.socket)
     }
 
     func refreshEnvironments() {
@@ -784,7 +800,7 @@ final class CrewModel {
             guard (result.1 as? HTTPURLResponse)?.statusCode == 200, let choices = Environments.decode(result.0) else { return }
             guard let self, self.serverURL == serverURL, choices != self.environments else { return }
             self.environments = choices
-            self.calls.setServers(choices)
+            self.calls.browse(serverURL, servers: choices)
             UserDefaults.standard.set(Environments.store(choices), forKey: CrewModel.environmentsKey)
         }
     }

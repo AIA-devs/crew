@@ -5,19 +5,11 @@ import SwiftUI
 enum CallAction {
     @MainActor
     static func perform(model: CrewModel, agentId: String) {
-        let calls = model.calls
-        let session = calls.session
-        let live = calls.liveCall(agentId: agentId)
-        if let session, session.agentId == agentId {
-            calls.maximize()
-        } else if let live, live.status == .ringing, live.direction == .outgoing {
+        guard model.canCall(agentId: agentId) else { return }
+        if let live = model.calls.liveCall(agentId: agentId), live.status == .ringing && live.direction == .outgoing {
             CallHaptics.accept()
-            calls.accept(live)
-        } else if let live, live.status == .active {
-            calls.rejoin(live)
-        } else {
-            calls.start(agentId: agentId)
         }
+        model.call(agentId: agentId)
     }
 }
 
@@ -43,7 +35,7 @@ struct CallOverlay: View {
         ZStack {
             if let session = calls.session, !calls.minimized {
                 Group {
-                    if let meeting, let id = session.callId, let call = model.state.calls[id] {
+                    if let meeting, let id = session.callId, let call = model.calls.line.state.calls[id] {
                         MeetingScreen(session: session, call: call, layout: meeting, hidden: $hiddenPresentation)
                     } else {
                         CallScreen(session: session)
@@ -52,8 +44,8 @@ struct CallOverlay: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .zIndex(2)
             } else if let call = calls.incoming {
-                IncomingCallView(call: call)
-                    .id(call.id)
+                IncomingCallView(call: call, origin: calls.line.socket)
+                    .id([calls.line.socket.absoluteString, call.id, call.agentId])
                     .transition(.opacity)
                     .zIndex(3)
             }
@@ -213,7 +205,7 @@ struct CallMiniPill: View {
     }
 
     private var since: Date? {
-        CallClock.since(session, calls: model.state.calls)
+        CallClock.since(session, calls: model.calls.line.state.calls)
     }
 
     private func accessibility(name: String) -> String {
@@ -254,8 +246,9 @@ struct CallButton: View {
 
     var body: some View {
         let calls = model.calls
-        let session = calls.session
-        let live = calls.liveCall(agentId: agentId)
+        let sameHost = calls.line.socket == model.serverURL
+        let session = sameHost ? calls.session : nil
+        let live = sameHost ? calls.liveCall(agentId: agentId) : nil
         Button {
             CallAction.perform(model: model, agentId: agentId)
         } label: {
@@ -266,8 +259,8 @@ struct CallButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressScale(scale: 0.94))
-        .disabled(session != nil && session?.agentId != agentId)
-        .opacity(session != nil && session?.agentId != agentId ? 0.4 : 1)
+        .disabled(!model.canCall(agentId: agentId))
+        .opacity(!model.canCall(agentId: agentId) ? 0.4 : 1)
         .accessibilityLabel(label(session: session, live: live))
     }
 

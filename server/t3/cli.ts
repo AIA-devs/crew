@@ -209,6 +209,7 @@ export class T3Cli {
   startArgs(input: StartInput): string[] {
     const args = ["thread", "start", `--title=${input.title}`, "--json"];
     if (input.model) args.push(`--provider=${input.provider || "claudeAgent"}`, `--model=${input.model}`);
+    if (input.model && input.effort) args.push(`--option=${input.effortOption ?? "effort"}=${input.effort}`);
     if (input.worktreeBase) {
       args.push(`--worktree=${input.worktreeBase}`);
       if (input.branch) args.push(`--branch=${input.branch}`);

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import XCTest
 @testable import CrewKit
 
@@ -49,5 +52,45 @@ final class LiveTests: XCTestCase {
         let read = await eventually(timeout: 10) { await connection.state.agent(agentId)?.unread == 0 }
         XCTAssertTrue(read)
         await connection.stop()
+    }
+
+    @MainActor
+    func testMeetingSurvivesAChatDisconnectAndRedialsTheConfirmedGroup() async throws {
+        let socket = try liveURL()
+        guard socket.host == "127.0.0.1", let base = FileEndpoint.httpBase(socket: socket) else {
+            throw XCTSkip("Use a loopback fake server for call tests")
+        }
+        let (data, _) = try await URLSession.shared.data(from: base.appending(path: "api/meetings"))
+        let directory = try MeetingDirectory(data: data, socket: socket)
+        let local = directory.contacts.filter { $0.id.origin == base }
+        guard local.count >= 2 else { throw XCTSkip("Configure two fake local birds") }
+        let chat = CrewConnection(url: socket)
+        let call = MeetingLine(socket: socket, servers: directory.servers)
+        await chat.start()
+        await call.connection.start()
+        let connected = await eventually { await chat.state.isLive }
+        XCTAssertTrue(connected)
+        let plan = try XCTUnwrap(directory.plan(Array(local.prefix(2))))
+        XCTAssertTrue(call.startMeeting(plan))
+        let first = await eventually { await call.history.recent.count == 1 }
+        XCTAssertTrue(first)
+        let group = try XCTUnwrap(call.history.recent.first)
+        XCTAssertEqual(group.birds.map(\.id), local.prefix(2).map(\.id))
+        await chat.stop()
+        call.submit(call.machine.setMuted(true))
+        XCTAssertEqual(call.machine.session?.callId, group.room)
+        XCTAssertEqual(call.machine.session?.muted, true)
+        call.submit(call.machine.hangUp(now: Date()))
+        let ended = await eventually { await call.state.calls[group.room]?.status == .ended }
+        XCTAssertTrue(ended)
+        XCTAssertTrue(call.startMeeting(try XCTUnwrap(directory.plan(group.birds))))
+        let again = await eventually { await call.history.recent.count == 2 }
+        XCTAssertTrue(again)
+        XCTAssertNotEqual(call.machine.session?.callId, group.room)
+        XCTAssertEqual(call.history.recent.first?.birds, group.birds)
+        call.submit(call.machine.hangUp(now: Date()))
+        let idle = await eventually { await call.state.calls.values.allSatisfy { !$0.isLive } }
+        XCTAssertTrue(idle)
+        await call.connection.stop()
     }
 }

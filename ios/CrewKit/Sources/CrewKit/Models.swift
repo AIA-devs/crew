@@ -578,14 +578,23 @@ public struct CallView: Codable, Hashable, Sendable, Identifiable {
 
     public var isLive: Bool { status == .active || status == .ringing }
 
+    public var localSpeakerId: String? {
+        guard let speaker = floor?.activeSpeaker else { return agentId }
+        return speaker.environment == nil ? speaker.agentId : nil
+    }
+
     public var firstDate: Date? {
         firstAt.flatMap(CrewDate.parse)
     }
 
-    public func keeping(_ earlier: CallView?) -> CallView {
+    public func keeping(_ earlier: CallView?, fromHistory: Bool = false) -> CallView {
         guard let earlier, earlier.id == id else { return self }
         if status == .active, let floor = earlier.floor, earlier.status == .ended || (self.floor?.revision ?? -1) < floor.revision { return earlier }
         var merged = self
+        if fromHistory, status == .active, earlier.floor != nil {
+            if floor?.revision == earlier.floor?.revision { return earlier }
+            merged.transcript = earlier.transcript
+        }
         if merged.floor == nil { merged.floor = earlier.floor }
         if merged.room == nil { merged.room = earlier.room }
         if merged.firstAt == nil { merged.firstAt = earlier.firstAt }

@@ -36,6 +36,7 @@ import { Shares } from "./shares.ts";
 import { Store } from "./store.ts";
 import { TEXT } from "./texts.ts";
 import { gitHead, Subagents } from "./subagents.ts";
+import { Subscriptions } from "./subscriptions.ts";
 import { type CallHooks, Supervisor } from "./supervisor.ts";
 import { HeldQueue } from "./held.ts";
 import { Settler } from "./settler.ts";
@@ -299,7 +300,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     agents: () => agents.list.map((agent) => ({ id: agent.id, name: agents.displayName(agent.id) })),
     leftPercent: cfg.fallbackLeftPercent ?? FALLBACK_LEFT_DEFAULT,
     claudeHome: cfg.claudeHome,
-    instances: () => t3.instances?.() ?? null,
+    instances: () => t3.instances?.(null, true) ?? null,
     ownerMeter: () => usage.meters().find((meter) => meter.id === "claude") ?? null,
     accountMeter: (home) => usage.accountMeter(home),
     banner: (text) => banner("fallback", "info", text),
@@ -323,9 +324,14 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     mark: (home) => usage.signInMark(home),
     paused: (home) => limits.loginPaused(home).filter((pause) => !pause.quiet).map((pause) => pause.threadId),
     ready: (home, threadId) => limits.loginReady(home, threadId),
-    working: (threadId, since) => {
+    working: (threadId, since, home) => {
       const run = t3.latestRun(threadId);
-      const activity = run && run.requestedAt >= since && !isTerminal(run.status) ? t3.runActivity(run.runId) : null;
+      if (!run || run.requestedAt < since || isTerminal(run.status)) return false;
+      const instance = t3.ranOn?.(threadId, run.runId);
+      const list = t3.instances?.(null, true);
+      if (!instance || !list?.some(item => item.id === instance && item.driver === CLAUDE_DRIVER) ||
+          fallback.account(instance, list).home !== home) return false;
+      const activity = t3.runActivity(run.runId);
       return activity !== null && !isLoginText(activity.text);
     },
     changed: () => void supervisor?.poll().catch(() => {}),
@@ -355,6 +361,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     },
     releasing: (threadId) => held.releasing(threadId),
     onChange: pushAgent,
+    onSettingsChange: () => hub.broadcast({ t: "subscriptions.changed" }),
     subLines: (agentId) => subs?.bootstrapLines(agentId) ?? [],
     scheduleLines: (agentId) => schedules?.lines(agentId) ?? [],
     peerLines: (agentId) => peers?.lines(agentId) ?? { agents: [], conversations: [] },
@@ -433,9 +440,14 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const callDeps: ConstructorParameters<typeof CallManager>[0] = {
     voice,
     home: cfg.home,
+    drawingContext: (id, agent, mark) => presentations.drawingContext(id, agent, mark),
     sendToAgent: async (agentId, text, source, callId, opts) => {
       const floorVersion = calls?.floorVersion?.(callId);
       const payload = { ...(opts?.steer ? { steer: true } : {}), ...(floorVersion ? { floorVersion } : {}) };
+      if (source === "andrei-call") {
+        const demo = presentations.demoContext(callId, agentId);
+        if (demo) text += "\n" + demo;
+      }
       const result = await agents.sendToAgent(agentId, normalizeCallText(text, source), source, { callId, payload });
       if (!result.ok) throw new Error(result.error);
       return { merged: result.merged === true, runId: result.runId, into: result.into ?? null, busy: result.busy === true || result.queued, queued: result.queued };
@@ -509,6 +521,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
       const known = subs;
       const list = known?.instanceList() ?? [];
       return list.flatMap((item) => {
+        if (item.usageDenied || item.customAuth) return [];
         const view = known!.instance(item.id, list);
         return view.own && view.home !== null ? [view.home] : [];
       });
@@ -624,6 +637,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const meeting = new Meetings({
     calls: calls as CallManager, simulated: cfg.t3Mode === "fake" && cfg.voiceMode === "fake", directory, servers: cfg.environments, own: cfg.environmentName, peer,
     agents: () => agents.list.map(({ id }) => ({ agentId: id, name: agents.displayName(id), environment: null })),
+    available: (id) => !loginAlarm.noticeFor(id),
     seat: (agentId) => {
       if (!agents.has(agentId)) throw new UserError("This bird is unavailable.", 404);
       const seat = callDeps.seatOf!(agentId);
@@ -649,6 +663,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     narrate: (id, text) => calls instanceof CallManager ? calls.presentStep(id, text) : Promise.resolve(null),
     send: (id, frame) => meeting.sendPresentation(id, frame) || hub.sendPresentation(id, frame),
     speak: (id, text) => calls!.agentSays?.(id, text),
+    point: (agent, thread, call, version, line) => agents.drawingSelection(agent, thread, call, version, line),
   });
   meeting.onPresent = (id, frame) => presentations.control(id, frame);
   meeting.onSuspend = meeting.onLeave = (id) => {
@@ -685,9 +700,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
   const memoryCommands = new MemoryCommands({ store, dir: (agentId) => agents.memoryDir(agentId), day: () => formatStamp(clock(), cfg.timezone).slice(4, 14), stamp: (at) => formatStamp(new Date(at), cfg.timezone), name: (agentId) => agents.displayName(agentId), changed: (agentId) => ws?.memoryChanged(agentId) });
   const api = new Api({ presentation: (id, thread, command, body) => presentations.run(id, thread, command, body), meeting, memory: memoryCommands, token: () => token, store, t3, agents, subs, actions, supervisor, watchdog, clock, timezone: cfg.timezone, fake, push, sleep, todos, clients: () => hub.clientStates(), schedules, peers, roster, tree: () => tree.build(), tempFolders, transfers, directory, projects });
   const wsServer = new WsServer({
-    present: (id, frame) => {
-      if (!meeting.controlPresentation(id, frame)) presentations.control(id, frame);
-    },
+    present: (id, frame) => meeting.controlPresentation(id, frame),
     meeting: calls instanceof CallManager ? meeting : undefined,
     hub,
     store,
@@ -718,6 +731,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     refreshInbox: () => void pullRequests.refresh(),
     usage: () => usage.meters(),
     refreshUsage: () => void usage.refresh(),
+    subscriptions: new Subscriptions({ t3, agents, usage, store, fake: cfg.usageFake }),
     memory,
     archived: () => roster.archived(),
     newAgent: () => roster.newAgentInfo(),
@@ -753,6 +767,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     preToolHook: (input, threadId) => speakFirst.decide(input, threadId),
     handoff: (req, res) => known.handoff(req, res),
     directory: () => directory!.local(),
+    meetingDirectory: () => directory!.meetingDirectory(),
     visuals: () => catalog.local.exportDefinitions(),
     environmentFront: (name) => directory!.frontOf(name),
     admin: (req, res) => projects.admin(req, res),

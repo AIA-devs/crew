@@ -38,6 +38,7 @@ chmodSync(bin, 0o755);
 const db = new DatabaseSync(dbPath);
 db.exec(`
   CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT);
+  CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT, title TEXT, created_at TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT);
   CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, role TEXT NOT NULL, streaming INTEGER NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL);
   CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL);
   INSERT INTO projection_projects VALUES ('proj-1', 'Alpha', '/projects/alpha', '2026-12-01T00:00:00Z', NULL);
@@ -216,6 +217,21 @@ describe("RealT3 talks to T3 over its command WebSocket and falls back to the CL
     const modelSelection = { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "medium" }] };
     await t3.send("th-9", "в звонке", { modelSelection });
     assert.deepEqual(commands.map((c) => [c.type, c.modelSelection]), [["message.dispatch", modelSelection]]);
+  });
+
+  test("CLI fallback sends only when T3 already has the requested provider and model", async () => {
+    const modelSelection = { instanceId: "claudeAgent", model: "claude-fable-5-2" };
+    db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES ('choice','proj-1','Local','now',NULL,NULL,?)")
+      .run(JSON.stringify({ modelSelection }));
+    mode = "refuse";
+    await assert.rejects(t3.send("choice", "rejected", { modelSelection }), /selected account or model/);
+    runtime(1);
+    await assert.rejects(t3.send("choice", "new model", { modelSelection: { ...modelSelection, model: "different" } }), /selected account or model/);
+    await assert.rejects(t3.send("choice", "new account", { modelSelection: { ...modelSelection, instanceId: "elsewhere" } }), /selected account or model/);
+    await assert.rejects(t3.send("missing", "unknown", { modelSelection }), /selected account or model/);
+    assert.deepEqual(threadCli(), []);
+    assert.equal((await t3.send("choice", "same model", { modelSelection })).runId, "cli-run-2");
+    assert.deepEqual(threadCli().map(call => call.input), ["same model"]);
   });
 
   test("the provider instances come from T3's settings.json with the built-in ones, profiles resolved; a thread moves to another instance by its model selection", async () => {

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { CREW_MESSAGES } from "../server/protocol.ts";
+import { DEFAULT_MODEL, MODEL_SLUGS } from "../server/agents.ts";
+import { parseInstances } from "../server/t3/types.ts";
 import { backgroundLine, backgroundModel, backgroundTitle, branchName, gitHead, modelSlug, randomSuffix, slugify, steeredSubText } from "../server/subagents.ts";
 import { type CloseWorktree, closeWorktree } from "../server/worktrees.ts";
 import { boot, makeApp, type TestApp, tempDir, sentTo, unstamp, userMessages, startSub } from "./helpers.ts";
@@ -219,6 +221,178 @@ describe("Subagents", () => {
   afterEach(async () => {
     await app?.cleanup();
   });
+
+  async function projectProviders() {
+    app = makeApp({ env: { CREW_SUB_PROVIDER: "main", CREW_SUB_PROVIDER_FALLBACK: "backup,spare" } });
+    const { projectId } = await app.fake.addProject(app.agents.config("alpha").projectRoot, "Example");
+    const routes = { main: { enabled: false }, backup: { enabled: true }, spare: { enabled: true } };
+    const hidden: Record<string, { hiddenModels: string[] }> = {};
+    const settings = {
+      providerInstances: Object.fromEntries(Object.keys(routes).map(id => [id, {
+        driver: "claudeAgent", enabled: id !== "backup", config: { homePath: join(app.fx.dir, id) },
+      }])),
+      projectSettingsOverrides: { [projectId!]: { providerInstances: routes } },
+      providerModelPreferences: hidden,
+    };
+    app.fake.instances = (id, all) => parseInstances(settings, path => path, id, all);
+    await boot(app);
+    return { routes, hidden };
+  }
+
+  test("sub-agents and background jobs use the first project-enabled provider supporting their model", async () => {
+    const { hidden } = await projectProviders();
+    hidden.backup = { hiddenModels: ["claude-sonnet-5-6", MODEL_SLUGS.fable] };
+    const thread = await startSub(app, "alpha", { title: "Work", brief: "One" });
+    const bg = await (await app.subs.background("alpha", "Read")).started;
+    const other = await startSub(app, "beta", { title: "Separate", brief: "Two" });
+    assert.equal(app.fake.thread(thread)?.selection?.instanceId, "backup");
+    assert.equal(app.fake.thread(bg!)?.selection?.instanceId, "spare");
+    assert.equal(app.fake.thread(other)?.selection?.instanceId, "main");
+    const report = app.subs.instanceReport("alpha");
+    assert.equal(report.provider, "backup");
+    assert.equal(report.bgProvider, "spare");
+    assert.match(report.text, /^New sub-agents start on backup · bg jobs start on spare/);
+    const port = await app.listen();
+    const status = await fetch(`http://127.0.0.1:${port}/api/cli/status`, {
+      headers: { authorization: `Bearer ${app.token}`, "x-crew-thread": app.agents.row("alpha").current_thread_id! },
+    });
+    assert.match((await status.json() as { text: string }).text, /new ones start on backup · bg jobs start on spare/);
+    assert.throws(() => app.subs.setDefaultProvider("alpha", "main"), /disabled/);
+    const pinned = app.subs.setDefaultProvider("alpha", "backup");
+    assert.deepEqual([pinned.provider, pinned.bgProvider], ["backup", null]);
+    assert.match(pinned.text, /new sub-agents start on backup · bg jobs unavailable/);
+    const hint = app.subs.instanceReport("alpha").text;
+    assert.match(hint, /configured default is main/);
+    assert.doesNotMatch(hint, /without it: main|start on main/);
+    const reset = app.subs.setDefaultProvider("alpha", null);
+    assert.deepEqual([reset.provider, reset.bgProvider], ["backup", "spare"]);
+    assert.match(reset.text, /new sub-agents start on backup · bg jobs start on spare/);
+    await assert.rejects(app.subs.background("alpha", "Hidden", "fable", "backup"), /unavailable/);
+    await assert.rejects(app.subs.start("alpha", { title: "Forbidden", brief: "Three", instance: "main" }), /disabled/);
+  });
+
+  test("provider notes distinguish an Opus-only limit from a shared account limit", async () => {
+    await projectProviders();
+    const resetAt = new Date(app.clock.ms + 3_600_000).toISOString();
+    app.fallback.record("backup", DEFAULT_MODEL, { resetAt, message: "You hit your Opus limit" });
+    const report = app.subs.instanceReport("alpha");
+    assert.deepEqual([report.provider, report.bgProvider], ["spare", "backup"]);
+    assert.match(report.text, /backup · .*Opus limit reached until /);
+    assert.doesNotMatch(report.text, /Account limit reached|Sonnet limit reached| · limit reached/);
+    app.fallback.record("backup", DEFAULT_MODEL, { resetAt, message: "Shared window exhausted" });
+    const shared = app.subs.instanceReport("alpha");
+    assert.deepEqual([shared.provider, shared.bgProvider], ["spare", "spare"]);
+    assert.match(shared.text, /backup · .*Account limit reached until /);
+  });
+
+  test("without an eligible route no sub-agent, background job, move or message is dispatched", async () => {
+    const { hidden, routes } = await projectProviders();
+    const thread = await startSub(app, "alpha", { title: "Existing", brief: "Work" });
+    app.fake.reply(thread, "Idle");
+    hidden.backup = { hiddenModels: [DEFAULT_MODEL, "claude-sonnet-5-6"] };
+    routes.spare.enabled = false;
+    const report = app.subs.instanceReport("alpha");
+    assert.equal(report.provider, null);
+    assert.equal(report.bgProvider, null);
+    assert.match(report.text, /^New sub-agents unavailable · bg jobs unavailable/);
+    assert.equal(app.subs.startStatus("alpha"), "new ones unavailable · bg jobs unavailable");
+    const before = app.fake.calls.length;
+    await assert.rejects(app.subs.start("alpha", { title: "No route", brief: "Work" }), /unavailable/);
+    await assert.rejects(app.subs.background("alpha", "Read"), /unavailable/);
+    await assert.rejects(app.subs.switchInstance("alpha", thread, "main"), /disabled/);
+    await assert.rejects(app.subs.switchInstance("alpha", thread, "backup"), /unavailable/);
+    assert.equal(await app.subs.moveOnLimit(app.store.sub(thread)!), null);
+    await assert.rejects(app.subs.send("alpha", thread, "Next"), /unavailable/);
+    assert.equal(app.fake.calls.length, before);
+    assert.deepEqual(app.fake.selectionSets, []);
+    assert.equal(app.store.subQueue("alpha").length, 0);
+  });
+
+  test("automatic switches and returns recheck the project settings of the sub-agent thread", async () => {
+    const { hidden, routes } = await projectProviders();
+    const thread = await startSub(app, "alpha", { title: "Existing", brief: "Work" });
+    app.fake.reply(thread, "Done");
+    const sub = () => app.store.sub(thread)!;
+    hidden.main = { hiddenModels: [DEFAULT_MODEL] };
+    routes.main.enabled = true;
+    assert.equal(await app.subs.settleInstance(sub()), false);
+    await assert.rejects(app.subs.switchInstance("alpha", thread, "main"), /unavailable/);
+    assert.equal((await app.subs.moveOnLimit(sub()))?.to, "spare");
+    assert.equal(sub().provider, "spare");
+    app.fake.reply(thread, "Done");
+    routes.spare.enabled = false;
+    await app.subs.send("alpha", thread, "Next");
+    assert.equal(sub().provider, "backup");
+    assert.deepEqual(app.fake.selectionSets.map(item => item.selection.instanceId), ["spare", "backup"]);
+  });
+
+  test("a queued start revalidates the pinned provider before dispatch", async () => {
+    const { routes } = await projectProviders();
+    let open = () => {};
+    app.fake.startGate = new Promise<void>(resolve => { open = resolve; });
+    const first = await app.subs.start("alpha", { title: "First", brief: "Go" });
+    const second = await app.subs.start("alpha", { title: "Second", brief: "Go", instance: "spare" });
+    routes.spare.enabled = false;
+    open();
+    assert.ok(await first.started);
+    assert.equal(await second.started, null);
+    assert.equal(app.store.sub(second.threadId)?.state, "stopped");
+    assert.equal(app.fake.calls.some(call => call.kind === "start" && call.input.title === "Second"), false);
+  });
+
+  test("a removed saved provider cannot start a queued job or receive another one", async () => {
+    app = makeApp();
+    await boot(app);
+    app.fake.instanceList!.push({ id: "local", name: "Local", driver: "claudeAgent", home: null });
+    app.subs.setDefaultProvider("alpha", "local");
+    let open = () => {};
+    app.fake.startGate = new Promise<void>(resolve => { open = resolve; });
+    const first = await app.subs.start("alpha", { title: "First", brief: "Hold", instance: "claudeAgent" });
+    const queued = await app.subs.background("alpha", "Queued job");
+    app.fake.instanceList = app.fake.instanceList!.filter(i => i.id !== "local");
+    open();
+    assert.ok(await first.started);
+    assert.equal(await queued.started, null);
+    assert.equal(app.store.sub(queued.threadId)?.state, "stopped");
+    await assert.rejects(app.subs.background("alpha", "Later"), /unavailable/);
+    assert.equal(app.subs.instanceReport("alpha").bgProvider, null);
+    assert.equal(app.fake.calls.some(call => call.kind === "start" && call.input.provider === "local"), false);
+  });
+
+  test("without a readable inventory only the implicit built-in default may start", async () => {
+    app = makeApp();
+    await boot(app);
+    app.fake.instanceList = null;
+    assert.equal(app.subs.startStatus("alpha"), "new ones and bg jobs start on claudeAgent");
+    assert.ok(await (await app.subs.background("alpha", "Default job")).started);
+    await assert.rejects(app.subs.background("alpha", "Explicit", null, "claudeAgent"), /verify/);
+    app.store.updateAgent("alpha", { sub_provider: "claudeAgent" });
+    await assert.rejects(app.subs.background("alpha", "Saved"), /unavailable/);
+    assert.equal(app.subs.startStatus("alpha"), "new ones unavailable · bg jobs unavailable");
+  });
+
+  for (const running of [true, false]) {
+    test(`an unavailable ${running ? "running" : "idle"} thread keeps its messages without blocking other queued jobs`, async () => {
+      const { routes } = await projectProviders();
+      const thread = await startSub(app, "alpha", { title: "Original", brief: "Hold", instance: "backup" });
+      const prompt = app.fake.requestSecret(thread, { label: "Example" });
+      assert.equal((await app.subs.send("alpha", thread, "Pending")).delivery, "held");
+      app.fake.endPrompt(prompt, "declined");
+      if (!running) app.fake.reply(thread, "Idle");
+      routes.backup.enabled = false;
+      const job = await app.subs.background("alpha", "Independent");
+      const id = await job.started;
+      assert.ok(id);
+      assert.equal(app.fake.thread(id)?.selection?.instanceId, "spare");
+      await app.subs.pump("alpha");
+      assert.equal(app.store.queuedFor(thread), 1);
+      assert.deepEqual(sentTo(app, thread), []);
+      routes.backup.enabled = true;
+      await app.subs.pump("alpha");
+      assert.equal(app.store.queuedFor(thread), 0);
+      assert.deepEqual(sentTo(app, thread), [running ? steeredSubText("Pending") : "Pending"]);
+    });
+  }
 
   test("start: worktree from the current branch, SUBAGENT.md + brief, row and notice", async () => {
     let asked = "";

@@ -3,6 +3,7 @@ import { Presentations } from "./presentation.ts";
 import { PresentationClock } from "./presentationClock.ts";
 import { parseLook } from "./brand/bird.ts";
 import type { AgentView, ArchivedAgent, Attachment, CallView, ClientFrame, InboxItem, Look, MemoryAction, MemoryView, Message, NewAgentInfo, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, TodoItem, UsageMeter, VoiceView } from "./types.ts";
+import { SubscriptionRequests, type SubscriptionRequest, type Subscriptions } from "./subscriptions.ts";
 import { usageOf } from "./usage.ts";
 import { callFromBody, withPeers } from "./transfer.ts";
 import { sleepOf, sortAgents } from "./util.ts";
@@ -50,6 +51,7 @@ export type State = {
 type AudioHeader = { speaker?: import("./types.ts").RoomSeat; floorVersion?: number; callId: string; seq: number; item?: number; mime: string; kind?: string };
 
 type Handlers = {
+  subscriptionsChanged: () => void;
   message: (m: Message, isNew: boolean) => void;
   call: (c: CallView, prev: CallView | undefined) => void;
   audio: (h: AudioHeader, data: ArrayBuffer) => void;
@@ -242,6 +244,13 @@ function questionSettles(item: Outgoing, m: Message): boolean {
   return !!item.questionId && m.kind === "question" && m.agentId === item.agentId && m.body?.questionId === item.questionId && m.body?.status === "answered";
 }
 
+function currentCall(call: CallView, previous: CallView | undefined, fromHistory: boolean): CallView {
+  if (!previous?.floor || call.status !== "active") return call;
+  if (!call.floor || call.floor.revision < previous.floor.revision || previous.status === "ended") return previous;
+  if (!fromHistory) return call;
+  return call.floor.revision === previous.floor.revision ? previous : { ...call, transcript: previous.transcript };
+}
+
 export class CrewClient {
   readonly presentations = new Presentations();
   readonly presentationClock = new PresentationClock();
@@ -266,6 +275,7 @@ export class CrewClient {
   };
   private listeners = new Set<() => void>();
   private handlers: { [K in keyof Handlers]: Set<Handlers[K]> } = {
+    subscriptionsChanged: new Set(),
     message: new Set(),
     call: new Set(),
     audio: new Set(),
@@ -287,6 +297,7 @@ export class CrewClient {
   private newerWeb: string | null = null;
   private expectBinary: AudioHeader | null = null;
   private payloads = new Map<string, Payload>();
+  private subscriptionRequests = new SubscriptionRequests();
   private secretWaits = new Map<string, SecretWait>();
   private agentWaits = new Map<string, AgentWait>();
   private landing = new Map<string, Landing>();
@@ -330,7 +341,10 @@ export class CrewClient {
   private set(patch: Partial<State>): void {
     this.state = { ...this.state, ...patch };
     if (patch.calls || patch.conn) this.presentations.reconcile(this.state.calls, this.state.conn !== "open");
-    if (patch.conn && patch.conn !== "open") this.presentationClock.reset();
+    if (patch.conn && patch.conn !== "open") {
+      this.presentationClock.reset();
+      this.subscriptionRequests.dropped();
+    }
     if (patch.calls) this.presentationClock.reconcile(patch.calls);
     for (const fn of this.listeners) fn();
   }
@@ -582,6 +596,11 @@ export class CrewClient {
     return this.rawSend({ t: "todo.remove", id });
   }
 
+  subscriptions(request: SubscriptionRequest): Promise<Subscriptions> {
+    const nonce = newClientId();
+    return this.subscriptionRequests.request(nonce, () => this.rawSend({ ...request, nonce }));
+  }
+
   refreshUsage(): boolean {
     return this.rawSend({ t: "usage.refresh" });
   }
@@ -772,6 +791,10 @@ export class CrewClient {
     return false;
   }
 
+  cancelCallStart(clientId: string): void {
+    this.patchItems(new Set([clientId]), (item) => item.kind === "call" ? null : item);
+  }
+
   get connected(): boolean {
     return this.isOpen();
   }
@@ -858,6 +881,12 @@ export class CrewClient {
       case "todos":
         if (Array.isArray(frame.items)) this.set({ todos: todosOf(frame.items) });
         return;
+      case "subscriptions.result":
+        this.subscriptionRequests.receive(frame);
+        return;
+      case "subscriptions.changed":
+        this.emit("subscriptionsChanged");
+        return;
       case "usage":
         if (Array.isArray(frame.meters)) this.set({ usage: usageOf(frame.meters) });
         return;
@@ -928,10 +957,15 @@ export class CrewClient {
       case "call.audio":
         this.expectBinary = { callId: frame.callId, floorVersion: frame.floorVersion, speaker: frame.speaker, item: frame.item, seq: frame.seq, mime: frame.mime, kind: typeof frame.kind === "string" ? frame.kind : undefined };
         return;
-      case "call.stopAudio":
-        this.presentationClock.cancel(frame.callId);
+      case "call.stopAudio": {
+        const floorVersion = this.presentationClock.cancel(frame.callId);
         this.emit("stopAudio", frame.callId);
+        const call = this.state.calls[frame.callId];
+        if (floorVersion !== undefined && call?.status === "active" && call.floor?.floorVersion === floorVersion) {
+          this.rawSend({ t: "call.present", action: "sync", callId: frame.callId, floorVersion });
+        }
         return;
+      }
       case "call.moved":
         this.presentationClock.cancel(frame.callId);
         if (this.presentations.main()?.meta.callId === frame.callId) this.presentations.clear();
@@ -941,7 +975,10 @@ export class CrewClient {
         this.set({ banner: frame.text ? { level: frame.level, text: frame.text } : null });
         return;
       case "ack":
-        if (typeof frame.clientId === "string") this.onAck(frame.clientId, frame.callId ?? null, typeof frame.error === "string" && frame.error ? frame.error : null);
+        if (typeof frame.clientId === "string") {
+          const callId = typeof frame.callId === "string" && frame.callId.trim() ? frame.callId : null;
+          this.onAck(frame.clientId, callId, typeof frame.error === "string" && frame.error ? frame.error : null);
+        }
         return;
       case "secret.result":
         if (typeof frame.nonce === "string") this.settleSecret(frame.nonce, frame.ok === true ? null : typeof frame.error === "string" && frame.error ? frame.error : "Not saved. Try again.");
@@ -955,21 +992,25 @@ export class CrewClient {
   private applySnapshot(agents: AgentView[], messages: Record<string, Message[]>, speechRate: number, sleep: SleepState, inbox: InboxItem[] | null, rejoin: boolean): void {
     const msgs: Record<string, Message[]> = {};
     const calls: Record<string, CallView> = {};
+    const prevCalls = this.state.calls;
     for (const [agentId, list] of Object.entries(messages)) {
       const sorted = (list ?? []).slice().sort((a, b) => a.id - b.id);
       msgs[agentId] = sorted;
       for (const m of sorted) {
         if (m.kind !== "call") continue;
         const c = callFromBody(m);
-        if (c) calls[c.id] = c;
+        if (c) calls[c.id] = currentCall(c, prevCalls[c.id], true);
       }
     }
     const wasReady = this.state.ready;
     const known = new Set<number>();
     for (const list of Object.values(this.state.messages)) for (const m of list) known.add(m.id);
-    const prevCalls = this.state.calls;
     const phases: Record<string, Phase> = {};
-    if (!rejoin) for (const [callId, p] of Object.entries(this.state.phases)) if (calls[callId]?.status === "active" || calls[callId]?.status === "ringing") phases[callId] = p;
+    if (!rejoin) for (const [callId, p] of Object.entries(this.state.phases)) {
+      const call = calls[callId];
+      if (call?.floor?.floorVersion !== prevCalls[callId]?.floor?.floorVersion) continue;
+      if (call?.status === "active" || call?.status === "ringing") phases[callId] = p;
+    }
     this.set({ ready: true, agents: sortAgents(agents), messages: msgs, calls, phases, speechRate, sleep, inbox });
     const all = Object.values(msgs).flat();
     this.settle(all.filter((m) => typeof m.body?.clientId === "string" || m.kind === "question"));
@@ -987,26 +1028,29 @@ export class CrewClient {
   private applyMessage(m: Message): void {
     const { list, isNew } = insertMessage(this.state.messages[m.agentId], m);
     const patch: Partial<State> = { messages: { ...this.state.messages, [m.agentId]: list } };
-    let callChange: { c: CallView; prev: CallView | undefined } | null = null;
-    if (m.kind === "call") {
-      const c = callFromBody(m);
-      if (c) {
-        const prev = this.state.calls[c.id];
-        if (!prev?.floor || c.status !== "active") patch.calls = { ...this.state.calls, [c.id]: c };
-        if (!prev || prev.status !== c.status) callChange = { c, prev };
-      }
-    }
+    const call = m.kind === "call" ? callFromBody(m) : null;
+    const callChange = call && this.patchCall(patch, call, true);
     this.set(patch);
     if (isNew || m.kind === "question") this.settle([m]);
     this.emit("message", m, isNew);
     if (callChange) this.emit("call", callChange.c, callChange.prev);
   }
 
+  private patchCall(patch: Partial<State>, incoming: CallView, fromHistory: boolean) {
+    const prev = this.state.calls[incoming.id];
+    const c = currentCall(incoming, prev, fromHistory);
+    if (c === prev) return null;
+    patch.calls = { ...this.state.calls, [c.id]: c };
+    const changed = c.floor?.floorVersion !== prev?.floor?.floorVersion;
+    if (prev?.floor && changed) patch.phases = { ...this.state.phases, [c.id]: "listening" };
+    return !prev || prev.status !== c.status || changed ? { c, prev } : null;
+  }
+
   private applyCall(c: CallView): void {
-    const prev = this.state.calls[c.id];
-    if (prev?.floor && c.status === "active" && (!c.floor || c.floor.revision < prev.floor.revision || prev.status === "ended")) return;
-    this.set({ calls: { ...this.state.calls, [c.id]: c } });
-    if (!prev || prev.status !== c.status || c.floor?.floorVersion !== prev.floor?.floorVersion) this.emit("call", c, prev);
+    const patch: Partial<State> = {};
+    const change = this.patchCall(patch, c, false);
+    if (patch.calls) this.set(patch);
+    if (change) this.emit("call", change.c, change.prev);
   }
 }
 

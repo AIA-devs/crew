@@ -482,6 +482,7 @@ describe("new contexts", () => {
     const fx = fixture({ CREW_PROVIDER: "claudeCrew", CREW_SUB_PROVIDER: "claudeSub" }, (defaults) => [defaults[0]!, { ...defaults[1], subProvider: " claudeMicro1 " }]);
     writeFileSync(join(fx.rulesDir, "SHARED.md"), "# You are {{name}}\n\nYours: {{provider}}. Sub-agents: {{subProvider}}.\n");
     app = makeApp({ fx });
+    for (const id of ["claudeCrew", "claudeSub", "claudeMicro1"]) app.fake.instanceList!.push({ id, name: id, driver: "claudeAgent", home: null });
     await app.actions.andreiText("alpha", "привет");
     await app.actions.andreiText("beta", "привет");
     const starts = () => app!.fake.calls.filter((call) => call.kind === "start").map((call) => (call as { input: { provider?: string; message: string; title: string } }).input);

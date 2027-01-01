@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { MAX_SPEECH_RATE, MIN_SPEECH_RATE } from "../audio/stretch.ts";
 import { attachmentLabel, attachmentsOf } from "../attachments.ts";
 import { client, type ConnState } from "../client.ts";
+import { browsingOnly, type EnvironmentLink } from "../environments.ts";
 import { useMissedMoves } from "../missedMoves.ts";
 import { setPrefs, usePref, type LeftPanel, type Theme } from "../prefs.ts";
 import { clock, duration, listTime } from "../time.ts";
@@ -19,7 +20,7 @@ import { openMemory } from "./Memory.tsx";
 import { openNewAgent } from "./NewAgent.tsx";
 import { UsageButton } from "./Usage.tsx";
 import { RateSample } from "./VoicePicker.tsx";
-import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, NotebookIcon, PhoneIcon, PinIcon, PinOffIcon, PlusIcon, SettingsIcon, SunIcon } from "./icons.tsx";
+import { ChevronRightIcon, MicIcon, MonitorIcon, MoonIcon, NotebookIcon, PhoneIcon, PinIcon, PinOffIcon, PlusIcon, SettingsIcon, SunIcon, UsersIcon } from "./icons.tsx";
 
 const CONN_LABEL: Record<ConnState, string> = { open: "Connected", connecting: "Connecting…", closed: "Offline" };
 
@@ -654,6 +655,8 @@ export function Sidebar({
   canCreate,
   onSelect,
   onInbox,
+  onMeetings,
+  onBrowse,
   now
 }: {
   agents: AgentView[];
@@ -673,10 +676,18 @@ export function Sidebar({
   canCreate: boolean;
   onSelect: (id: string) => void;
   onInbox: () => void;
+  onMeetings: () => void;
+  onBrowse?: (link: EnvironmentLink) => void;
   now: number;
 }) {
   const phone = mode === "phone";
   const rail = mode === "rail";
+  const meetings = !browsingOnly && (
+    <button type="button" className="meetings-entry" onClick={onMeetings} aria-label={onBrowse ? "Meetings, return to call" : "Meetings"} title={onBrowse ? "Return to call" : "Meetings"}>
+      <UsersIcon size={20} />
+      {!rail && "Meetings"}
+    </button>
+  );
   const waiting = agents.reduce((n, a) => n + attentionOf(a), 0);
   const firstWaiting = agents.find((a) => attentionOf(a) > 0);
   const todoCount = openTodos(todos);
@@ -733,7 +744,8 @@ export function Sidebar({
         <h1 className="phone-title">
           <CrewLogo kind="lockup" height={26} />
         </h1>
-        <EnvSwitcher kind="phone" />
+        {meetings}
+        <EnvSwitcher kind="phone" onBrowse={onBrowse} />
         {inbox
           ? (
               <button type="button" className={cls("waiting-row", inboxTone(inbox) === "quiet" && "is-quiet")} onClick={onInbox}>
@@ -765,7 +777,8 @@ export function Sidebar({
           </span>
           {canCreate && !rail && <NewAgentButton kind="head" />}
         </header>
-        {!rail && <EnvSwitcher kind="side" />}
+        {meetings}
+        {!rail && <EnvSwitcher kind="side" onBrowse={onBrowse} />}
         {inbox && <InboxRow items={inbox} todos={todoCount} selected={inboxSelected} rail={rail} onOpen={onInbox} />}
         {list}
         <footer className="sidebar-foot">

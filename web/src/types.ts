@@ -104,6 +104,7 @@ export type RoomSeat = {
   name: string;
   look: string | null;
   environment: CallEnvironment | null;
+  taskOnly?: boolean;
   task: { threadId: string; title: string } | null;
   state: "here" | "left";
   leftAt: number | null;
@@ -116,6 +117,7 @@ export type MeetingScope = { kind: "server" | "project"; name: string; environme
 export type MeetingFloor = { scopes?: MeetingScope[]; roomId: string; pendingVersion?: number; utteranceId?: string; revision: number; floorVersion: number; activeSpeaker: RoomSeat; pendingSpeaker: RoomSeat | null; participants: RoomSeat[] };
 
 export type SwitchTo = { agentId: string } | { environment: string; agentId?: string } | { threadId: string };
+export type MeetingTarget = { agentId: string; environment?: string };
 
 export type CallView = {
   floor?: MeetingFloor;
@@ -276,6 +278,8 @@ export type MemorySection = { key: MemorySectionKey; title: string; file: string
 export type MemoryView = { agentId: string; sections: MemorySection[]; updatedAt: string | null };
 
 export type ServerFrame =
+  | import("./subscriptions.ts").SubscriptionResponse
+  | { t: "subscriptions.changed" }
   | import("./presentation.ts").PresentationFrame
   | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState; inbox?: InboxItem[]; todos?: TodoItem[]; usage?: UsageMeter[]; archived?: ArchivedAgent[]; newAgent?: NewAgentInfo }
   | { t: "agent.result"; nonce: string; ok: boolean; agentId?: string; error?: string }
@@ -306,11 +310,12 @@ export type PresenceWhy = "hidden" | "idle";
 export type Presence = { visible: boolean; agentId: string | null; why?: PresenceWhy };
 
 export type ClientFrame =
+  | (import("./subscriptions.ts").SubscriptionRequest & { nonce: string })
   | import("./presentation.ts").PresentationControl
   | { t: "send"; agentId: string; text: string; clientId: string; replyTo?: number; attachments?: string[] }
   | { t: "answer"; agentId: string; questionId: string; value: string; clientId: string }
   | { t: "voice.message"; agentId: string; mime: string; clientId: string; questionId?: string; replyTo?: number; attachments?: string[] }
-  | { t: "call.start"; meeting?: boolean; agentId: string; clientId?: string; ticket?: string }
+  | { t: "call.start"; meeting?: boolean; participants?: MeetingTarget[]; agentId: string; clientId?: string; ticket?: string }
   | { t: "call.text"; floorVersion?: number; agentId: string; callId: string; text: string; clientId: string }
   | { t: "call.accept"; meeting?: boolean; callId: string }
   | { t: "call.decline"; callId: string }

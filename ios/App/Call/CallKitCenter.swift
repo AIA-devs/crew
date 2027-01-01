@@ -14,6 +14,7 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
     private var registry: PKPushRegistry?
     private var book: SystemCallBook = SystemCallBook()
     private var audioActive: Bool = false
+    private var answering = false
     private var holding: Bool = false
     private var holdTask: Task<Void, Never>?
     private var releaseTask: Task<Void, Never>?
@@ -67,6 +68,15 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
         }
     }
 
+    private var socket: URL { model.calls.line.socket }
+
+    private var known: [URL: [String: CallView]] {
+        var calls: [URL: [String: CallView]] = [:]
+        if let server = model.serverURL, model.state.isLive { calls[server] = model.state.calls }
+        if model.calls.line.state.isLive { calls[socket] = model.calls.knownCalls }
+        return calls
+    }
+
     private func incoming(_ payload: VoIPPayload?, completion: @escaping () -> Void) {
         let update = CXCallUpdate()
         update.hasVideo = false
@@ -74,7 +84,9 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
         update.supportsGrouping = false
         update.supportsUngrouping = false
         update.supportsDTMF = false
-        guard let payload else {
+        let trusted = [socket] + [model.serverURL].compactMap { $0 } + model.environments.map(\.socket) + model.calls.line.servers.map(\.socket)
+        let configured = payload?.configuredSocket(trusted)
+        guard let payload, payload.serverOrigin == nil || configured != nil else {
             let uuid = UUID()
             update.localizedCallerName = "Crew"
             diag("voip-push", "no callId app=\(AudioDiag.appState)")
@@ -88,10 +100,11 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
         }
         update.remoteHandle = CXHandle(type: .generic, value: payload.agentId.isEmpty ? payload.callId : payload.agentId)
         update.localizedCallerName = payload.agentName
-        let known: SystemCall? = book.call(payload.callId)
-        if known == nil, let skipped = handledInApp(payload.callId) {
+        let origin = configured ?? VoIPPayload.confirmedSocket(callId: payload.callId, agentId: payload.agentId, rings: known)
+        let existing = book.call(payload.callId, on: origin)
+        if existing == nil, origin == socket, let skipped = handledInApp(payload.callId) {
             let uuid = UUID()
-            diag("voip-push", "call=\(payload.callId) app=\(AudioDiag.appState) skipped=\(skipped)", agentId: payload.agentId)
+            diag("voip-push", "app=\(AudioDiag.appState) skipped=\(skipped)")
             provider.reportNewIncomingCall(with: uuid, update: update) { _ in
                 Task { @MainActor in
                     self.provider.reportCall(with: uuid, endedAt: nil, reason: skipped == "this call" ? .answeredElsewhere : .remoteEnded)
@@ -100,8 +113,8 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
             }
             return
         }
-        let call: SystemCall = book.report(callId: payload.callId, agentId: payload.agentId, uuid: known?.uuid ?? UUID(), now: Date())
-        diag("voip-push", "call=\(payload.callId) app=\(AudioDiag.appState) again=\(known != nil)", agentId: payload.agentId)
+        let call = book.report(callId: payload.callId, agentId: payload.agentId, uuid: existing?.uuid ?? UUID(), now: Date(), socket: origin)
+        diag("voip-push", "call=\(payload.callId) app=\(AudioDiag.appState) again=\(existing != nil)", call: call)
         hold()
         provider.reportNewIncomingCall(with: call.uuid, update: update) { error in
             let code: Int? = (error as NSError?)?.code
@@ -117,7 +130,7 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
         if model.calls.isDeclined(callId) { return "declined" }
         guard let session = model.calls.session else { return nil }
         if session.callId == callId { return "this call" }
-        return book.call(of: session)?.answered == true ? nil : "in-app call"
+        return book.call(of: session, on: socket)?.answered == true ? nil : "in-app call"
     }
 
     private func reported(_ call: SystemCall, code: Int?) {
@@ -126,10 +139,10 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
             return
         }
         guard code != CXErrorCodeIncomingCallError.Code.callUUIDAlreadyExists.rawValue else { return }
-        if book.call(call.callId)?.uuid == call.uuid {
+        if book.call(uuid: call.uuid) != nil {
             book.remove(uuid: call.uuid)
         }
-        diag("callkit-report-failed", "call=\(call.callId) code=\(code) \(CallKitCenter.reportError(code))", agentId: call.agentId)
+        diag("callkit-report-failed", "call=\(call.callId) code=\(code) \(CallKitCenter.reportError(code))", call: call)
         model.calls.systemChanged()
         callsChanged()
     }
@@ -147,7 +160,7 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
         MainActor.assumeIsolated {
             self.audioActive = false
             for call in self.book.removeAll() where call.answered {
-                self.model.calls.systemEnded(callId: call.callId)
+                self.model.calls.systemEnded(call)
             }
             self.diag("callkit-reset", "")
             self.callsChanged()
@@ -168,7 +181,8 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
 
     nonisolated func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
         MainActor.assumeIsolated {
-            guard let call = self.book.call(uuid: action.callUUID), call.answered else {
+            guard let call = self.book.call(uuid: action.callUUID), call.answered,
+                  call.owns(self.model.calls.session, on: self.socket) else {
                 action.fail()
                 return
             }
@@ -190,84 +204,117 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
         }
     }
 
-    private func answer(_ action: CXAnswerCallAction) {
-        guard let call = book.answer(uuid: action.callUUID) else {
-            action.fail()
+    private func resolve(_ id: UUID, then action: @escaping @MainActor () -> Void) {
+        if book.call(uuid: id)?.socket != nil {
+            action()
             return
         }
-        let note: String? = AudioSession.prepareCall()
-        diag("callkit-answer", "call=\(call.callId) app=\(AudioDiag.appState)\(note.map { " category \($0)" } ?? "")", agentId: call.agentId)
-        action.fulfill()
-        model.calls.systemAnswered(callId: call.callId, agentId: call.agentId)
-        callsChanged()
+        Task { [weak self] in
+            for _ in 0..<30 {
+                guard let self, self.book.call(uuid: id) != nil else { break }
+                self.book.confirmLegacyRings(self.known)
+                if self.book.call(uuid: id)?.socket != nil { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            action()
+        }
+    }
+
+    private func answer(_ action: CXAnswerCallAction) {
+        resolve(action.callUUID) {
+            guard let call = self.book.call(uuid: action.callUUID), call.canAnswer(known: self.known),
+                  let origin = call.socket else {
+                action.fail()
+                return
+            }
+            let note = AudioSession.prepareCall()
+            self.answering = true
+            self.book.answer(uuid: call.uuid)
+            let accepted = self.model.calls.systemAnswered(callId: call.callId, agentId: call.agentId, on: origin)
+            self.answering = false
+            if accepted {
+                self.diag("callkit-answer", "call=\(call.callId) app=\(AudioDiag.appState)\(note.map { " category \($0)" } ?? "")", call: call)
+                action.fulfill()
+            } else {
+                self.book.remove(uuid: call.uuid)
+                action.fail()
+            }
+            self.callsChanged()
+        }
     }
 
     private func end(_ action: CXEndCallAction) {
-        guard let call = book.remove(uuid: action.callUUID) else {
+        resolve(action.callUUID) {
+            self.finish(action.callUUID)
             action.fulfill()
-            return
         }
-        diag("callkit-end", "call=\(call.callId) answered=\(call.answered)", agentId: call.agentId)
+    }
+
+    private func finish(_ id: UUID) {
+        guard let call = book.remove(uuid: id) else { return }
+        diag("callkit-end", "call=\(call.callId) answered=\(call.answered)", call: call)
         if call.answered {
-            model.calls.systemEnded(callId: call.callId)
-        } else {
-            model.calls.systemDeclined(callId: call.callId)
+            model.calls.systemEnded(call)
+        } else if let origin = call.socket {
+            model.calls.systemDeclined(callId: call.callId, on: origin)
         }
-        action.fulfill()
         callsChanged()
     }
 
     func rings(_ callId: String) -> Bool {
-        book.rings(callId)
+        book.confirmLegacyRings(known)
+        return book.rings(callId, on: socket)
     }
 
     func requestAnswer(_ callId: String) -> Bool {
-        guard let call = book.call(callId), !call.answered else { return false }
+        guard let call = book.call(callId, on: socket), !call.answered else { return false }
         request(CXAnswerCallAction(call: call.uuid), name: "answer") { [weak self] in
-            guard let self, self.book.call(callId)?.answered == false, let removed = self.book.remove(uuid: call.uuid) else { return }
-            self.provider.reportCall(with: removed.uuid, endedAt: nil, reason: .answeredElsewhere)
-            self.model.calls.systemAnswered(callId: removed.callId, agentId: removed.agentId)
-        }
-        return true
-    }
-
-    func requestEnd(_ callId: String) -> Bool {
-        guard let call = book.call(callId) else { return false }
-        request(CXEndCallAction(call: call.uuid), name: "end") { [weak self] in
-            guard let self, let removed = self.book.remove(uuid: call.uuid) else { return }
-            self.provider.reportCall(with: removed.uuid, endedAt: nil, reason: .remoteEnded)
-            if removed.answered {
-                self.model.calls.systemEnded(callId: removed.callId)
-            } else {
-                self.model.calls.systemDeclined(callId: removed.callId)
-            }
+            guard let self, let current = self.book.call(uuid: call.uuid), current.canAnswer(known: self.known),
+                  let origin = current.socket else { return }
+            self.book.remove(uuid: call.uuid)
+            self.provider.reportCall(with: call.uuid, endedAt: nil, reason: .answeredElsewhere)
+            self.model.calls.systemAnswered(callId: current.callId, agentId: current.agentId, on: origin)
             self.callsChanged()
         }
         return true
     }
 
+    func requestEnd(_ callId: String) -> Bool {
+        guard let call = book.call(callId, on: socket) else { return false }
+        request(CXEndCallAction(call: call.uuid), name: "end") { [weak self] in
+            guard let self, self.book.call(uuid: call.uuid) != nil else { return }
+            self.provider.reportCall(with: call.uuid, endedAt: nil, reason: .remoteEnded)
+            self.finish(call.uuid)
+        }
+        return true
+    }
+
     func requestMute(_ callId: String, muted: Bool) -> Bool {
-        guard let call = book.call(callId), call.answered else { return false }
+        guard let call = book.call(callId, on: socket), call.answered else { return false }
         request(CXSetMutedCallAction(call: call.uuid, muted: muted), name: "mute") { [weak self] in
-            self?.model.calls.systemMuted(muted)
+            guard let self, let current = self.book.call(uuid: call.uuid),
+                  current.owns(self.model.calls.session, on: self.socket) else { return }
+            self.model.calls.systemMuted(muted)
         }
         return true
     }
 
     func audioReady(for callId: String) -> Bool {
-        guard let call = book.call(callId), call.answered else { return true }
+        guard let call = book.call(callId, on: socket), call.answered else { return true }
         return audioActive
     }
 
     func callsChanged() {
-        guard !book.isEmpty || holding else { return }
-        if let moved = book.follow(model.calls.session) {
+        guard !answering, !book.isEmpty || holding else { return }
+        let live = known
+        book.confirmLegacyRings(live)
+        if let moved = book.follow(model.calls.session, on: socket) {
             renamed(moved)
         }
-        let ended = book.sync(known: model.calls.knownCalls, session: model.calls.session, now: Date())
+        let ended = book.sync(known: model.calls.knownCalls, session: model.calls.session, now: Date(), on: socket, other: live)
         for entry in ended {
             provider.reportCall(with: entry.call.uuid, endedAt: nil, reason: CallKitCenter.reason(entry.end))
-            diag("callkit-ended", "call=\(entry.call.callId) reason=\(entry.end.rawValue) answered=\(entry.call.answered)", agentId: entry.call.agentId)
+            diag("callkit-ended", "call=\(entry.call.callId) reason=\(entry.end.rawValue) answered=\(entry.call.answered)", call: entry.call)
         }
         if book.isEmpty {
             releaseWhenIdle()
@@ -277,9 +324,9 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
     private func renamed(_ call: SystemCall) {
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: call.agentId.isEmpty ? call.callId : call.agentId)
-        update.localizedCallerName = model.calls.session.map { model.callName($0) } ?? model.agentName(call.agentId)
+        update.localizedCallerName = model.calls.session.map { model.callName($0) } ?? model.callAgentName(call.agentId)
         provider.reportCall(with: call.uuid, updated: update)
-        diag("callkit-moved", "call=\(call.callId)", agentId: call.agentId)
+        diag("callkit-moved", "call=\(call.callId)", call: call)
     }
 
     static func reason(_ end: SystemCallEnd) -> CXCallEndedReason {
@@ -314,7 +361,7 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
         model.start(visible: UIApplication.shared.applicationState == .active)
         holdTask = Task {
             await model.beginNotificationWork()
-            await model.connection.reconnectNow()
+            await model.calls.line.connection.reconnectNow()
         }
     }
 
@@ -355,9 +402,9 @@ final class CallKitCenter: NSObject, CallSystem, PKPushRegistryDelegate, CXProvi
         timer = nil
     }
 
-    private func diag(_ event: String, _ detail: String, agentId: String? = nil) {
-        let connection = model.connection
-        Task { await connection.diag(event: event, detail: detail, agentId: agentId) }
+    private func diag(_ event: String, _ detail: String, call: SystemCall? = nil) {
+        if let call, call.socket != socket { return }
+        model.calls.line.diag(event: event, detail: detail, agentId: call?.agentId, on: socket)
     }
 }
 #endif

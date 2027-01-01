@@ -4,7 +4,9 @@ import { UserError } from "../errors.ts";
 import type { CallView } from "../voice/call.ts";
 import type { Catalog } from "./catalog.ts";
 import { demoNames, demoTarget, LiveDemo } from "./demo.ts";
-import { Board, type DrawOp } from "./drawing.ts";
+import { Board, type DrawOp, type Layer } from "./drawing.ts";
+import { pick, selectionLine, validDrawingMark, validSelection, type DrawingMark, type Picked } from "./selection.ts";
+import { validDemoInput } from "./protocol.ts";
 
 type Body = Record<string, unknown>;
 type Deps = {
@@ -16,6 +18,7 @@ type Deps = {
   send(callId: string, frame: Body): boolean;
   speak(callId: string, text: string): void;
   narrate(callId: string, text: string): Promise<number | null>;
+  point(agentId: string, threadId: string, callId: string, floorVersion: number, line: string): Promise<void>;
 };
 type Live = {
   agentId: string;
@@ -25,6 +28,10 @@ type Live = {
   id: string;
   rev: number;
   board?: Board;
+  selected?: Picked;
+  marks?: Map<string, Picked>;
+  pickedAt?: number;
+  pointing?: boolean;
   demo?: LiveDemo;
   title: string;
   expiry?: NodeJS.Timeout;
@@ -36,6 +43,7 @@ export class PresentationService {
   private readonly live = new Map<string, Live>();
   private readonly closing = new Set<Promise<void>>();
   private readonly disconnected = new Set<string>();
+  private readonly introduced = new WeakMap<Layer, number>();
 
   constructor(deps: Deps) {
     this.deps = deps;
@@ -93,10 +101,45 @@ export class PresentationService {
     await Promise.allSettled(this.closing);
   }
 
-  control(callId: string, frame: Body) {
+  drawingContext(callId: string, agentId: string, mark: DrawingMark): string {
+    const show = this.live.get(callId);
+    if (!show?.board || show.floorVersion !== mark.floorVersion || show.agentId !== agentId ||
+        this.disconnected.has(callId) || !this.valid(show)) return "";
+    const selected = show.marks?.get(mark.key);
+    show.marks?.delete(mark.key);
+    if (!selected || !show.board.sheet.layers.includes(selected.layer)) return "";
+    return selectionLine(show.board.sheet, selected);
+  }
+
+  private async point(show: Live) {
+    if (show.pointing || !show.board) return;
+    show.pointing = true;
+    try {
+      while (show.selected && this.valid(show)) {
+        const selected = show.selected;
+        await this.deps.point(show.agentId, show.threadId, show.callId, show.floorVersion, selectionLine(show.board.sheet, selected, true));
+        if (selected === show.selected) break;
+      }
+    } finally {
+      show.pointing = false;
+    }
+  }
+
+  demoContext(callId: string, agentId: string): string | undefined {
+    const show = this.live.get(callId);
+    if (show?.agentId !== agentId || !show.demo || !this.valid(show) || this.disconnected.has(callId)) return;
+    return `[Crew · live demo ${show.title} · crew demo --on ${show.id} inspect] ${show.demo.context()}`;
+  }
+
+  control(callId: string, frame: Body): true | void {
     const show = this.live.get(callId);
     if (frame.action === "disconnect") {
       this.disconnected.add(callId);
+      if (show) {
+        show.selected = undefined;
+        show.marks?.clear();
+        show.pickedAt = show.rev;
+      }
       show?.demo?.pause(true, true);
       return;
     }
@@ -107,11 +150,54 @@ export class PresentationService {
     }
     if (!show || !this.valid(show) || (frame.floorVersion !== undefined && frame.floorVersion !== show.floorVersion)) return;
     if (frame.action === "sync") return this.publish(show, "snapshot");
+    if (frame.action === "markDrawing") {
+      if (show.selected && validDrawingMark(frame) && show.floorVersion === frame.floorVersion && !this.disconnected.has(callId)) {
+        const marks = show.marks ??= new Map<string, Picked>();
+        marks.set(frame.key, show.selected);
+        if (marks.size > 64) marks.delete(marks.keys().next().value!);
+      }
+      return;
+    }
     if (frame.id !== show.id) return;
-    if (frame.action === "stop") this.leave(callId, true);
-    if (frame.action === "pause" || frame.action === "resume") {
+    if (frame.action === "demo") {
+      if (frame.floorVersion === show.floorVersion && !this.disconnected.has(callId) && validDemoInput(frame.input) &&
+          show.demo?.input(frame.input, () => this.valid(show) && !this.disconnected.has(callId))) {
+        this.touch(show);
+        return true;
+      }
+      return;
+    }
+    if (frame.action === "stop") {
+      this.leave(callId, true);
+      return true;
+    }
+    if (show.demo && (frame.action === "pause" || frame.action === "resume")) {
+      if (show.demo.state.paused === (frame.action === "pause")) return;
       this.touch(show);
-      show.demo?.pause(frame.action === "pause", true);
+      show.demo.pause(frame.action === "pause", true, frame.interactive === true);
+      return true;
+    }
+    if (show.board && validSelection(frame) && frame.floorVersion === show.floorVersion &&
+        frame.rev <= show.rev && frame.rev >= (show.pickedAt ?? 1) && !this.disconnected.has(callId)) {
+      if (frame.layer === null) {
+        show.selected = undefined;
+        show.pickedAt = frame.rev;
+        this.touch(show);
+        return true;
+      }
+      const layer = show.board.sheet.layers.find(layer => layer.id === frame.layer);
+      if (!layer || frame.rev < (this.introduced.get(layer) ?? show.rev)) {
+        if (frame.rev < show.rev) show.selected = undefined;
+        return;
+      }
+      if (layer === show.selected?.layer && show.selected.object === frame.object) return;
+      const selected = pick(layer, frame.object);
+      if (!selected) return;
+      show.selected = selected;
+      show.pickedAt = frame.rev;
+      this.touch(show);
+      void this.point(show).catch(() => {});
+      return true;
     }
   }
 
@@ -141,6 +227,9 @@ export class PresentationService {
     if ((!opening || body.presentationId !== undefined) && (!current || body.presentationId !== current.id)) {
       throw new UserError("Use --on with the ID from the current presentation.", 409);
     }
+    if (current?.demo?.state.caller && !(command === "demo" && body.op === "inspect")) {
+      throw new UserError("Caller in control. You may inspect. Wait for handback.", 409);
+    }
     const speech = body.say;
     if (speech !== undefined && (typeof speech !== "string" || !speech.trim() || speech.length > 360 || speech.includes("[["))) throw new UserError("Speak one short sentence.");
     const cue = () => { if (typeof speech === "string") this.deps.speak(callId, speech.trim()); };
@@ -160,6 +249,11 @@ export class PresentationService {
       if (current !== this.live.get(callId) || current?.rev !== at || this.owner(agentId, threadId)?.floorVersion !== owner.floorVersion ||
           this.deps.active(agentId)?.id !== callId) throw denied();
       show.board = board;
+      if ("layer" in op) this.introduced.set(op.layer, show.rev + 1);
+      if (show.selected && !board.sheet.layers.includes(show.selected.layer)) show.selected = undefined;
+      if (show.marks) for (const [key, picked] of show.marks) {
+        if (!board.sheet.layers.includes(picked.layer)) show.marks.delete(key);
+      }
       if (current !== show) {
         this.leave(callId);
         this.live.set(callId, show);

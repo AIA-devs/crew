@@ -61,7 +61,7 @@ final class SystemCallTests: XCTestCase {
         ]
         let ended = book.sync(known: known, session: nil, now: at(2))
         XCTAssertEqual(ends(ended), ["c2": .answeredElsewhere, "c3": .declinedElsewhere, "c4": .unanswered, "c5": .remoteEnded])
-        XCTAssertEqual(book.calls.keys.sorted(), ["c1"])
+        XCTAssertEqual(book.calls.values.map(\.callId).sorted(), ["c1"])
         XCTAssertTrue(book.sync(known: known, session: nil, now: at(SystemCallBook.ringTimeout - 1)).isEmpty)
         XCTAssertEqual(ends(book.sync(known: known, session: nil, now: at(SystemCallBook.ringTimeout))), ["c1": .unanswered])
         XCTAssertTrue(book.isEmpty)
@@ -107,14 +107,14 @@ final class SystemCallTests: XCTestCase {
             "c8": CallView(id: "c8", agentId: "eth", direction: .incoming, status: .active, startedAt: "2026-12-06T17:01:00.000Z"),
         ]
         XCTAssertTrue(book.sync(known: known, session: moved, now: at(40)).isEmpty)
-        XCTAssertEqual(book.calls.keys.sorted(), ["c7"])
+        XCTAssertEqual(book.calls.values.map(\.callId).sorted(), ["c7"])
         let followed = book.follow(moved)
         XCTAssertEqual(followed?.callId, "c8")
         XCTAssertEqual(followed?.agentId, "eth")
         XCTAssertEqual(followed?.uuid, uuid)
         XCTAssertEqual(followed?.reportedAt, t0)
         XCTAssertEqual(followed?.answered, true)
-        XCTAssertEqual(book.calls.keys.sorted(), ["c8"])
+        XCTAssertEqual(book.calls.values.map(\.callId).sorted(), ["c8"])
         XCTAssertEqual(book.call(uuid: uuid)?.callId, "c8")
         XCTAssertNil(book.follow(moved))
         XCTAssertTrue(book.sync(known: known, session: moved, now: at(41)).isEmpty)
@@ -188,5 +188,70 @@ final class SystemCallTests: XCTestCase {
         book.report(callId: "c8", agentId: "hb", uuid: UUID(), now: t0)
         XCTAssertEqual(book.removeAll().map(\.callId).sorted(), ["c8", "c9"])
         XCTAssertTrue(book.isEmpty)
+    }
+
+    func testVoIPUsesOnlyConfiguredCanonicalOriginsAndLiveLegacyRings() throws {
+        let home = URL(string: "wss://home.test/ws")!
+        let lab = URL(string: "wss://lab.test:8443/ws")!
+        let message = ["callId": "c9", "agentId": "hb", "serverOrigin": "https://lab.test:8443"]
+        let push = try XCTUnwrap(VoIPPayload(dictionary: message))
+        XCTAssertEqual(push.configuredSocket([home, lab]), lab)
+        XCTAssertNil(push.configuredSocket([home]))
+        for bad in ["https://user@lab.test:8443", "https://lab.test:8443/ws", "https://lab.test:8443#private", "wss://lab.test:8443"] {
+            var invalid = message
+            invalid["serverOrigin"] = bad
+            XCTAssertNil(VoIPPayload(dictionary: invalid))
+        }
+        let legacy = try XCTUnwrap(VoIPPayload(dictionary: ["callId": "c9", "agentId": "hb"]))
+        XCTAssertNil(legacy.configuredSocket([home, lab]))
+        var book = SystemCallBook()
+        let call = book.report(callId: "c9", agentId: "hb", uuid: UUID(), now: t0)
+        XCTAssertFalse(call.canAnswer(known: [:]))
+        book.confirmLegacyRings([home: ["c9": ring()], lab: ["c9": ring()]])
+        XCTAssertNil(book.call(uuid: call.uuid)?.socket)
+        book.confirmLegacyRings([home: ["c9": ring(status: .active)], lab: ["c9": ring()]])
+        XCTAssertEqual(book.call(uuid: call.uuid)?.socket, lab)
+        book.confirmLegacyRings([home: ["c9": ring()]])
+        XCTAssertEqual(book.call(uuid: call.uuid)?.socket, lab)
+        XCTAssertNil(VoIPPayload.confirmedSocket(callId: "c9", agentId: "other", rings: [home: ["c9": ring()]]))
+    }
+
+    func testRingsAndDelayedActionsUseTheirOwnServerEvenForCollidingIDs() throws {
+        let home = URL(string: "wss://home.test/ws")!
+        let lab = URL(string: "wss://lab.test/ws")!
+        var book = SystemCallBook()
+        let first = book.report(callId: "c9", agentId: "hb", uuid: UUID(), now: t0, socket: home)
+        book.answer(uuid: first.uuid)
+        let second = book.report(callId: "c9", agentId: "hb", uuid: UUID(), now: at(1), socket: lab)
+        XCTAssertNotEqual(first.uuid, second.uuid)
+        XCTAssertFalse(book.rings("c9", on: home))
+        XCTAssertTrue(book.rings("c9", on: lab))
+        XCTAssertEqual(book.call("c9", on: lab)?.uuid, second.uuid)
+        XCTAssertEqual(book.call(of: session("c9"), on: home)?.uuid, first.uuid)
+        XCTAssertFalse(second.owns(session("c9"), on: home))
+        XCTAssertFalse(first.owns(session("c9"), on: lab))
+        XCTAssertFalse(second.canAnswer(known: [lab: ["c9": ring(status: .ended)]]))
+        let ended = book.sync(known: ["c9": ring(status: .active)], session: session("c9"), now: at(5),
+                              on: home, other: [lab: ["c9": ring()]])
+        XCTAssertTrue(ended.isEmpty)
+        let action = try XCTUnwrap(book.remove(uuid: second.uuid))
+        XCTAssertEqual(action.socket, lab)
+        XCTAssertEqual(book.call(uuid: first.uuid)?.socket, home)
+    }
+
+    func testCallKitKeepsTheUUIDAndUpdatesOriginOnAnExplicitServerTransfer() throws {
+        let home = URL(string: "wss://home.test/ws")!
+        let lab = URL(string: "wss://lab.test/ws")!
+        var book = SystemCallBook()
+        let original = book.report(callId: "c1", agentId: "hb", uuid: UUID(), now: t0, socket: home)
+        book.answer(uuid: original.uuid)
+        var transferred = session("c2")
+        transferred.legs = ["c1"]
+        let moved = try XCTUnwrap(book.follow(transferred, on: lab))
+        XCTAssertEqual(moved.socket, lab)
+        XCTAssertEqual(moved.uuid, original.uuid)
+        XCTAssertNil(book.call("c1", on: home))
+        XCTAssertTrue(moved.owns(transferred, on: lab))
+        XCTAssertFalse(moved.owns(transferred, on: home))
     }
 }

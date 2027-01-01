@@ -11,6 +11,7 @@ import { INTAKE_ERRORS, TEXT } from "./texts.ts";
 import type { Message, Store } from "./store.ts";
 import { transcriptLine, type Transcripts } from "./transcripts.ts";
 import { type Announcement, type CallView, noticeCallText, TRANSFERRED } from "./voice/call.ts";
+import type { MeetingBird, Meetings } from "./voice/meeting.ts";
 import type { VoiceProvider } from "./voice/provider.ts";
 
 export type QuestionInput = {
@@ -36,9 +37,9 @@ export type CallControl = {
   transfer?(callId: string, to: { agentId: string; note?: string | null; intro?: string[] }): Promise<CallView>;
 };
 
-export type IntakeFrame = { floorVersion?: unknown; t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; attachments?: unknown; callId?: unknown; itemId?: unknown; action?: unknown; ticket?: unknown };
+export type IntakeFrame = { floorVersion?: unknown; t?: unknown; clientId?: unknown; agentId?: unknown; text?: unknown; questionId?: unknown; value?: unknown; mime?: unknown; replyTo?: unknown; attachments?: unknown; callId?: unknown; itemId?: unknown; action?: unknown; ticket?: unknown; meeting?: unknown; participants?: unknown };
 
-export type Intake = { ack: Ack | null; duplicate: boolean; callId: string | null; error: string | null; run: () => Promise<unknown> };
+export type Intake = { ack: Ack | null; duplicate: boolean; callId: string | null; guests?: MeetingBird[]; error: string | null; run: () => Promise<unknown> };
 
 const NOTHING = async () => null;
 
@@ -101,7 +102,7 @@ export class Actions {
     this.frames = new ClientFrames(deps.store, deps.clock);
   }
 
-  intake(frame: IntakeFrame, bytes: Buffer | null = null): Intake {
+  intake(frame: IntakeFrame, bytes: Buffer | null = null, meeting?: Meetings): Intake {
     const kind = str(frame.t);
     const clientId = str(frame.clientId) || null;
     const agentId = str(frame.agentId);
@@ -137,17 +138,22 @@ export class Actions {
     if (kind === "call.start") {
       const calls = this.deps.calls();
       if (!calls.start) return reject(INTAKE_ERRORS.noCalls);
-      this.wake("call");
-      const ticket = str(frame.ticket);
-      const claimed = ticket && calls.get?.(ticket)?.agentId === agentId ? (calls.claim?.(ticket) ?? null) : null;
+      let guests: MeetingBird[] | undefined;
       let call: CallView;
       try {
+        if (frame.participants !== undefined) {
+          if (!meeting || frame.meeting !== true || frame.ticket) return reject("Choose birds for a new meeting.");
+          guests = meeting.group(agentId, frame.participants);
+        }
+        this.wake("call");
+        const ticket = str(frame.ticket);
+        const claimed = ticket && calls.get?.(ticket)?.agentId === agentId ? (calls.claim?.(ticket) ?? null) : null;
         call = claimed ?? calls.start(agentId);
       } catch (error) {
         if (error instanceof UserError) return reject(error.message);
         throw error;
       }
-      return { ack: this.frames.accept(clientId, kind, agentId, { callId: call.id }), duplicate: false, callId: call.id, error: null, run: NOTHING };
+      return { ack: this.frames.accept(clientId, kind, agentId, { callId: call.id }), duplicate: false, callId: call.id, guests, error: null, run: NOTHING };
     }
     if (kind === "call.text") {
       const callId = str(frame.callId);

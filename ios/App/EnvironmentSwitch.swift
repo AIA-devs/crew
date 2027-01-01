@@ -4,6 +4,10 @@ import CrewKit
 struct EnvironmentSwitch: View {
     @Environment(CrewModel.self) private var model
 
+    #if targetEnvironment(macCatalyst)
+    @Environment(MacRouter.self) private var router
+    #endif
+
     var body: some View {
         let choices: [EnvironmentChoice] = model.environments
         if choices.count >= 2 {
@@ -35,7 +39,11 @@ struct EnvironmentSwitch: View {
         }, set: { (id: String) in
             guard let choice = choices.first(where: { $0.id == id }) else { return }
             CrewHaptics.light()
+            #if targetEnvironment(macCatalyst)
+            router.beforeServerChange { model.switchEnvironment(choice) }
+            #else
             model.switchEnvironment(choice)
+            #endif
         })
     }
 }

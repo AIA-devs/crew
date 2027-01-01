@@ -21,10 +21,10 @@ function liveTranscription() {
   return { push: (pcm: Buffer) => void parts.push(pcm), commit: async () => ({ text: Buffer.concat(parts).toString("utf8").trim(), language: "ru" }), close: () => {} };
 }
 
-async function oneServer(t: TestContext) {
+async function oneServer(t: TestContext, delay?: () => Promise<void>) {
   const port = await freePort();
   const app = makeApp({ env: { CREW_PORT: String(port) }, overrides: { calls: (deps) => new CallManager({ ...deps, voice: { ...fakeVoice, liveTranscription, async transcribe(audio, mime) {
-    if (audio.toString().includes("медленно")) await new Promise((ok) => setTimeout(ok, 200));
+    if (audio.toString().includes("медленно")) await delay?.();
     return fakeVoice.transcribe(audio, mime);
   } } }) } });
   t.after(() => app.cleanup());
@@ -141,16 +141,33 @@ test("he asks for another bird and goes on talking: what he said next goes to th
   assert.deepEqual(app.store.eventsOfKinds(["floor-error"], 10), []);
 });
 
+test("a live transcription opened during consecutive spoken switches stays with the last requested bird", async (t) => {
+  const { calls, id, floor, messages } = await oneServer(t);
+  const say = (text: string, stream: string) => calls.utterance(id, Buffer.from("FAKE:" + text), "audio/wav", stream, null, { version: 1 });
+  const first = say("Connect me to bird Beta.", "first");
+  const second = say("Switch back.", "second");
+  calls.streamAudio(id, "live", Buffer.from("Only Alpha 8571."), 1);
+  await Promise.all([first, second]);
+  assert.equal(floor().floorVersion, 3);
+  await say("fallback", "live");
+  assert.equal(calls.get(id)?.transcript.find((line) => line.text.includes("8571"))?.floorVersion, 3);
+  assert.doesNotMatch(messages("beta"), /8571/);
+});
+
 test("a phrase he had not finished goes to the bird he said it to, when he switches and when he hangs up", async (t) => {
-  const { calls, id, speak, press, messages, part, floor } = await oneServer(t);
-  const held = (text: string) => speak(`${text} и`);
-  held("Начало для альфы 301");
-  await new Promise((ok) => setTimeout(ok, 50));
+  const { app, calls, id, speak, press, messages, part, floor } = await oneServer(t);
+  const held = async (text: string) => {
+    const last = app.store.lastEvent("alpha", "call-speech")?.id ?? 0;
+    speak(`${text} и`);
+    await waitFor(() => app.store.eventsOfKinds(["call-speech"], 5, { callId: id }).some(
+      (row) => row.id > last && (row.detail as { kind: string }).kind === "held-unfinished",
+    ));
+  };
+  await held("Начало для альфы 301");
   assert.equal((await press("beta")).error, undefined);
   await waitFor(() => messages("alpha").includes("альфы 301"));
   assert.equal(floor().activeSpeaker.agentId, "beta");
-  held("Начало для беты 302");
-  await new Promise((ok) => setTimeout(ok, 50));
+  await held("Начало для беты 302");
   calls.end(id);
   await waitFor(() => messages("beta").includes("беты 302"));
   assert.doesNotMatch(messages("alpha"), /302/);
@@ -241,7 +258,8 @@ test("he taps another bird while he still speaks to the first: the phrase goes t
 });
 
 test("he hangs up while his last phrase is still being recognised: the bird he said it to gets it, also the one he had just left", async (t) => {
-  const { app, calls, threads, id, speak, press, send, messages, floor } = await oneServer(t);
+  const pending: (() => void)[] = [];
+  const { app, calls, threads, id, speak, press, send, messages, floor } = await oneServer(t, () => new Promise<void>((ok) => pending.push(ok)));
   const finish = async (...birds: Bird[]) => {
     for (const bird of birds) app.fake.reply(threads[bird], "Понял.");
     await app.supervisor.poll();
@@ -255,6 +273,8 @@ test("he hangs up while his last phrase is still being recognised: the bird he s
   await waitFor(() => calls.get(id)?.status === "ended");
   assert.ok(from < floor().floorVersion);
   assert.doesNotMatch(messages("alpha") + messages("beta"), /65[12]/);
+  assert.equal(pending.length, 2);
+  for (const release of pending.splice(0)) release();
   await waitFor(() => messages("beta").includes("651"));
   await finish("alpha", "beta");
   await waitFor(() => messages("alpha").includes("652"));
@@ -267,9 +287,11 @@ test("he hangs up while his last phrase is still being recognised: the bird he s
   await waitFor(() => calls.get(next)?.floor);
   await press("beta", next);
   speak("Бете медленно 653.", 2, next);
-  await new Promise((ok) => setTimeout(ok, 50));
+  await waitFor(() => pending.length === 1);
   send({ t: "call.end", callId: next });
-  await new Promise((ok) => setTimeout(ok, 300));
+  await waitFor(() => calls.get(next)?.status === "ended");
+  pending.shift()!();
+  await calls.settled(next);
   await finish("beta");
   await waitFor(() => messages("beta").includes("653"));
   assert.match(messages("beta"), /His last words before the call ended, unanswered: «Бете медленно 653\.»/);

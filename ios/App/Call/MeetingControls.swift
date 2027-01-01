@@ -81,7 +81,7 @@ struct MeetingControls: View {
                         .accessibilityHidden(true)
                 }
             }
-            MeetingButton(icon: "message", label: "Open \(model.agentName(session.agentId)) chat",
+            MeetingButton(icon: "message", label: "Open \(model.callAgentName(session.agentId)) chat",
                           width: size, height: size) {
                 calls.typeInChat()
             }

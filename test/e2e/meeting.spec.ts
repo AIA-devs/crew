@@ -30,10 +30,11 @@ async function start(page: Page, request: APIRequestContext, baseURL: string) {
   await page.getByRole("button", { name: "Call RVN" }).click();
   await expect.poll(() => liveTracks(page), { timeout: 45_000 }).toBeGreaterThan(0);
   const id = (await page.locator(".callrow").last().getAttribute("data-call"))!;
+  const messageId = Number(await page.locator(".callrow").last().locator("..").getAttribute("data-message"));
   const startedAt = new Date(Date.now() - 69_000).toISOString();
   let revision = 0;
-  const update = (activeSpeaker: RoomSeat, floorVersion: number, participants = birds, pendingSpeaker: RoomSeat | null = null) =>
-    broadcast(request, { t: "call", call: {
+  const update = (activeSpeaker: RoomSeat, floorVersion: number, participants = birds, pendingSpeaker: RoomSeat | null = null, fromChat = false) => {
+    const call = {
       id, agentId: host.agentId, startedAt, firstAt: startedAt, direction: "in", status: "active", reason: null, endedAt: null,
       floor: { roomId: id, floorVersion, revision: ++revision, activeSpeaker, pendingSpeaker, participants, scopes: [
         { kind: "server", name: "Lab", environment: "Lab", agentId: remote.agentId, agentName: remote.name, local: false },
@@ -41,10 +42,16 @@ async function start(page: Page, request: APIRequestContext, baseURL: string) {
         { kind: "project", name: "Test", environment: "Studio", agentId: null, agentName: null, error: "Several possible orchestrators", local: true }
       ] },
       room: participants, transcript: [
-        { who: "agent", speaker: host, text: "The build is ready.", at: startedAt },
-        { who: "agent", speaker: activeSpeaker, text: "Here’s how the request reaches the worker.", at: startedAt }
+        { who: "agent", speaker: host, floorVersion: 1, text: "The build is ready.", at: startedAt },
+        { who: "agent", speaker: activeSpeaker, floorVersion, text: "Here’s how the request reaches the worker.", at: startedAt }
       ]
+    };
+    if (!fromChat) return broadcast(request, { t: "call", call });
+    return broadcast(request, { t: "message", message: {
+      id: messageId, agentId: host.agentId, role: "andrei", kind: "call", createdAt: startedAt,
+      body: { ...call, callId: id, transcript: call.transcript.slice(0, 1) }
     } });
+  };
   await update(host, 1);
   await expect(page.locator(".meet-bird.is-active")).toContainText(host.name);
   return { id, update };
@@ -88,11 +95,16 @@ test("one microphone, FIFO across servers, private drafts and repeated named swi
   const compose = page.getByRole("button", { name: "Message in call" });
   await compose.click();
   await draft.fill("private draft for host");
-  await update(remote, 2, [host, ready[1], remote]);
+  await broadcast(request, { t: "call.phase", callId: id, phase: "speaking" });
+  await expect(page.locator(".call-stage")).toHaveAttribute("data-phase", "speaking");
+  await update(remote, 2, [host, ready[1], remote], null, true);
   await expect(active).toContainText("Atlas");
+  await expect(page.locator(".call-stage")).toHaveAttribute("data-phase", "listening");
+  await expect(page.locator(".meet-captions p")).toHaveCount(0);
+  await update(remote, 2, [host, ready[1], remote]);
   await expect(draft).toHaveCount(0);
   await expect(page.locator(".meet-rail .meet-hand")).toHaveText("1");
-  await expect(page.locator(".meet-captions strong")).toHaveText(["RVN", "Atlas · Lab"]);
+  await expect(page.locator(".meet-captions strong")).toHaveText(["Atlas · Lab"]);
   await compose.click();
   await expect(draft).toHaveValue("");
   await draft.fill("private draft for Lab");
@@ -120,8 +132,16 @@ test("one microphone, FIFO across servers, private drafts and repeated named swi
   expect(await liveTracks(page)).toBe(1);
   await page.getByRole("button", { name: "Minimize call" }).click();
   await expect(page.locator(".callbar .bar-title")).toHaveText("Call with HeartBit");
+  await expect(page.locator(".contact[data-dot=call]")).toHaveAttribute("data-agent", "heartbit");
+  await expect(page.locator(".chat-sub-call")).toHaveCount(0);
+  await update(local, 6, birds, remote);
+  await expect(page.locator(".contact[data-dot=call]")).toHaveAttribute("data-agent", "heartbit");
   await update(remote, 7);
   await expect(page.locator(".callbar .bar-title")).toHaveText("Call with Atlas · Lab");
+  await expect(page.locator(".contact[data-dot=call]")).toHaveCount(0);
+  await expect(page.locator(".callrow-body")).toHaveCount(0);
+  await page.locator(".callrow-head").last().click();
+  await expect(page.locator(".callrow-body .tline-who")).toHaveText(["RVN", "Atlas · Lab"]);
   await page.getByRole("button", { name: "Open call screen" }).click();
   await page.getByRole("button", { name: "End call" }).click();
   await expectFrame(request, { t: "call.end", callId: id });
@@ -166,6 +186,11 @@ test("phone and landscape controls stay reachable while drawing, switching, expa
     kind: "demo", title: "Build", event: "start", demo: { jpeg, action: "Run tests", paused: true, cursor: { x: 550, y: 310, click: 1 } } });
   await expect(pane).toHaveAccessibleName("Presentation by Atlas · Lab");
   await expect(pane.getByRole("img", { name: "Run tests" })).toBeVisible();
+  await update(remote, 3, birds, local);
+  await expect(pane.locator(".presentation")).toHaveAttribute("inert", "");
+  await update(remote, 3);
+  await expect(pane.locator(".presentation")).not.toHaveAttribute("inert", "");
+  await expect(pane.getByRole("button", { name: "Stop demo" })).toBeEnabled();
   await broadcast(request, { ...drawing, id: "stale", title: "Stale" });
   await expect(page.locator(".meet-share-title")).toHaveText("Build");
   const thumbnail = pane.locator(".presentation-thumbnail iframe");
@@ -209,6 +234,50 @@ test("phone and landscape controls stay reachable while drawing, switching, expa
   await expect(page.getByRole("button", { name: "Invite RECAPP" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("complementary", { name: "People" })).toHaveCount(0);
+  const syncs = async () => (await frames(request)).filter(f =>
+    f.t === "call.present" && f.callId === id && f.floorVersion === 3 && f.action === "sync"
+  ).length;
+  const before = await syncs();
+  const next = { ...drawing, id: "after-demo", agentId: remote.agentId, floorVersion: 3 };
+  await broadcast(request, [{ ...next, item: 90001 }, { t: "call.stopAudio", callId: id }]);
+  await expect.poll(syncs).toBe(before + 1);
+  await broadcast(request, { ...next, event: "snapshot" });
+  await expect(pane.locator(".presentation > .presentation-body iframe")).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Resume" })).toHaveCount(0);
   expect((await frames(request)).filter((f) => f.t === "call.start")).toHaveLength(1);
   expect(await liveTracks(page)).toBe(1);
+});
+
+test("on a phone the call survives returning to the list and an unavailable bird requires an explicit edit", async ({ page, request, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await start(page, request, baseURL!);
+  await page.getByRole("button", { name: "Minimize call" }).click();
+  await page.getByRole("button", { name: "Back to agents" }).click();
+  await expect(page.getByRole("region", { name: "Call with RVN" })).toBeVisible();
+  expect(await liveTracks(page)).toBe(1);
+  await page.getByRole("button", { name: "End call" }).click();
+  await expect.poll(() => liveTracks(page)).toBe(0);
+  await page.route("**/api/meetings", (route) => route.fulfill({ json: { servers: [
+    { name: "Studio", url: baseURL, local: true, agents: [
+      { id: "rvn", name: "RVN", inCall: false }, { id: "heartbit", name: "HeartBit", inCall: false }
+    ] },
+    { name: "Lab", url: "https://changed.invalid", local: false, agents: [{ id: "heartbit", name: "Atlas", inCall: false }] }
+  ] } }));
+  await page.reload();
+  await page.getByRole("button", { name: "Meetings", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Meetings" });
+  await expect(picker.locator(".meeting-recent")).toContainText("Atlas · Lab Unavailable");
+  await expect(picker.getByRole("button", { name: "Call again" })).toBeDisabled();
+  await picker.getByRole("button", { name: "Edit" }).click();
+  await expect(picker.getByRole("button", { name: "Start meeting" })).toBeDisabled();
+  const missing = picker.getByRole("checkbox", { name: /Atlas.*Unavailable/ });
+  await shot(page, "meeting-editor-phone");
+  await missing.click();
+  await expect(missing).toHaveCount(0);
+  await expect(picker.getByRole("checkbox", { name: "Atlas heartbit · Lab" })).not.toBeChecked();
+  await request.post("/__mock/clear-frames");
+  await picker.getByRole("button", { name: "Start meeting" }).click();
+  const frame = await expectFrame(request, { t: "call.start", agentId: "rvn", meeting: true });
+  expect(frame.participants).toEqual([{ agentId: "rvn" }, { agentId: "heartbit" }]);
+  await page.getByRole("button", { name: "End call" }).click();
 });

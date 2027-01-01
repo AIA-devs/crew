@@ -204,7 +204,7 @@ describe("T3 CLI wrapper", () => {
     t3.close();
   });
 
-  test("RealT3 drops --provider/--model when T3's default already is the wanted selection with its effort, and always asks T3 to record it", async () => {
+  test("RealT3 pins the account, model and effort on CLI fallback even when the selection matches the default", async () => {
     rmSync(log, { force: true });
     const home = join(dir, "selection");
     mkdirSync(home, { recursive: true });
@@ -220,8 +220,13 @@ describe("T3 CLI wrapper", () => {
     await t3.startThread({ projectRoot: "/own", message: "m", title: "t", model: "claude-opus-5-5", effort: "xhigh" });
     await t3.startThread({ projectRoot: "/plain", message: "m", title: "t", model: "claude-fable-5-2", effort: "xhigh" });
     await t3.startThread({ projectRoot: "/plain", message: "m", title: "t", model: "claude-opus-5-5", provider: "claudeCrew" });
-    const args = calls().filter((call) => call.args[0] === "thread").map((call) => call.args.filter((arg) => arg.startsWith("--provider") || arg.startsWith("--model")));
-    assert.deepEqual(args, [[], ["--provider=claudeAgent", "--model=claude-opus-5-5"], ["--provider=claudeAgent", "--model=claude-fable-5-2"], ["--provider=claudeCrew", "--model=claude-opus-5-5"]]);
+    const args = calls().filter((call) => call.args[0] === "thread").map((call) => call.args.filter((arg) => /^--(provider|model|option)=/.test(arg)));
+    assert.deepEqual(args, [
+      ["--provider=claudeAgent", "--model=claude-opus-5-5", "--option=effort=xhigh"],
+      ["--provider=claudeAgent", "--model=claude-opus-5-5", "--option=effort=xhigh"],
+      ["--provider=claudeAgent", "--model=claude-fable-5-2", "--option=effort=xhigh"],
+      ["--provider=claudeCrew", "--model=claude-opus-5-5"],
+    ]);
     assert.match(plain.selectionError ?? "", /thread\.create: .*t3 auth session/);
     t3.close();
   });

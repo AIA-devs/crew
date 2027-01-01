@@ -29,7 +29,7 @@ export async function presentationInput(command: "draw" | "demo", parsed: Parsed
   const [first, second, third] = values;
   if (command === "demo") {
     const count = first === "fill" ? 3 : ["click", "start", "scroll"].includes(first) ? 2 : 1;
-    if (count !== values.length || !["list", "start", "click", "fill", "scroll", "reload", "inspect", "pause", "resume", "stop"].includes(first)) throw new Error("See crew --help for demo commands.");
+    if (count !== values.length || !["list", "start", "click", "fill", "scroll", "back", "forward", "reload", "inspect", "pause", "resume", "stop"].includes(first)) throw new Error("See crew --help for demo commands.");
     return { ...body, op: first, target: second, value: third };
   }
   if (seen.has("title") && !body.new) body.op = "title";

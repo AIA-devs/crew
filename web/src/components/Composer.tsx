@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { addFiles, clearDrafts, type Draft, draftsOf, draftsStatus, readyAttachments, removeDraft, retryDraft, setFileSink, sizeLabel, useDrafts } from "../attachments.ts";
+import { browsingOnly } from "../environments.ts";
 import { calls } from "../callSession.ts";
 import { duration } from "../time.ts";
 import { useNow } from "../useNow.ts";
@@ -285,7 +286,7 @@ export function Composer({
       type="button"
       className={cls("round-btn", phone ? "mic-btn soft" : "mic-btn")}
       onClick={startRec}
-      disabled={!!session || !!mine || !!waiting}
+      disabled={browsingOnly || !!session || !!mine || !!waiting}
       aria-label="Record a voice message"
       title="Record a voice message"
       tabIndex={hasText || mine ? -1 : 0}

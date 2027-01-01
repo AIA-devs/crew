@@ -36,7 +36,7 @@ export type PushSender = {
 };
 
 export type PushDeps = {
-  cfg: Pick<Config, "apnsKeyFile" | "apnsKeyId" | "apnsTeamId" | "apnsHost" | "iosBundleId" | "liveCards"> & Partial<Pick<Config, "pushJustLeft" | "pushJustLeftMs">>;
+  cfg: Pick<Config, "apnsKeyFile" | "apnsKeyId" | "apnsTeamId" | "apnsHost" | "iosBundleId" | "liveCards"> & Partial<Pick<Config, "pushJustLeft" | "pushJustLeftMs" | "environmentName" | "environments">>;
   store: Store;
   views(): AgentView[];
   agentName(agentId: string): string;
@@ -280,6 +280,9 @@ export class Push {
   private dispatch(plan: PushPlan, quiet = false, targets?: DeviceRow[], note: Record<string, unknown> = {}): void {
     const bundleId = this.deps.cfg.iosBundleId;
     if (plan.type === "voip") {
+      const { environments, environmentName } = this.deps.cfg;
+      const home = environments?.find((env) => env.name === environmentName);
+      const payload = home ? { ...plan.payload, serverOrigin: new URL(home.url).origin } : plan.payload;
       const devices = this.devices();
       if (devices.length === 0) this.ringSkipped(plan, null, "no device gets pushes");
       for (const device of devices) {
@@ -295,7 +298,7 @@ export class Push {
             pushType: "voip",
             priority: 10,
             expiration: this.expiration(VOIP_TTL_S),
-            payload: plan.payload,
+            payload,
           }),
         );
       }

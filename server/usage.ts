@@ -448,6 +448,11 @@ export class Usage {
     return this.accountStates.get(resolve(home))?.meter ?? null;
   }
 
+  claudeProfile(home: string | null): { key: string; meter: UsageMeter | null } {
+    const key = home ? resolve(home) : this.ownerHome();
+    return { key, meter: key === this.ownerHome() ? this.states.claude.meter : this.accountMeter(key) };
+  }
+
   private ownerHome(): string {
     return dirname(resolve(this.deps.claudeCredentials));
   }
@@ -514,11 +519,12 @@ export class Usage {
     this.timer = null;
   }
 
-  refresh(): Promise<void> | null {
+  refresh(options: { claudeOnly?: boolean } = {}): Promise<void> | null {
     if (!this.enabled) return null;
     const now = this.now();
     const runs: Promise<void>[] = [];
     for (const id of USAGE_METERS) {
+      if (options.claudeOnly && id !== "claude") continue;
       const state = this.states[id];
       if (state.running) runs.push(state.running);
       else if (now - state.lastAt > USAGE_REFRESH_MIN_MS) runs.push(this.checkMeter(id));
@@ -622,7 +628,7 @@ export class Usage {
     return state.running;
   }
 
-  private now(): number {
+  now(): number {
     return this.deps.now?.() ?? Date.now();
   }
 

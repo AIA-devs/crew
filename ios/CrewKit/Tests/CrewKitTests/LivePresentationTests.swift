@@ -7,6 +7,8 @@ final class LivePresentationTests: XCTestCase {
     let b = PresentationRoute(callId: "home", presenter: RoomSeat(agentId: "b", name: "Beta", state: .here), floorVersion: 2)
     let sheet = #""sheet":{"kind":"drawing","title":"Search","layers":[{"id":"lo","svg":"<rect/>","at":1}],"focus":"lo"}"#
     let demo = #""demo":{"jpeg":"/9j/2Q==","cursor":{"x":120,"y":490,"click":1},"paused":false,"action":"Save"}"#
+    let interactive = #""demo":{"jpeg":"/9j/2Q==","paused":false,"action":"Live","epoch":7,"caller":false}"#
+    let typing = #""demo":{"jpeg":"/9j/2Q==","paused":false,"action":"Your turn","epoch":8,"caller":true,"field":24}"#
 
     private func wire(_ payload: String, on route: PresentationRoute, rev: Int, id: String = "p1", kind: String = "drawing", event: String = "update") -> String {
         #"{"t":"call.presentation","callId":"\#(route.callId)","agentId":"\#(route.presenter.agentId)","floorVersion":\#(route.floorVersion),"rev":\#(rev),"id":"\#(id)","event":"\#(event)","kind":"\#(kind)","title":"Search",\#(payload)}"#
@@ -18,6 +20,249 @@ final class LivePresentationTests: XCTestCase {
         XCTAssertEqual(parsed.type, "call.presentation")
         guard case .callPresentation(let change) = parsed else { throw CocoaError(.coderReadCorrupt) }
         return change
+    }
+
+    private func pick(_ rev: Int = 1, layer: JSONValue = "lo", object: JSONValue = 0) -> JSONValue {
+        ["crewSheet": 1, "type": "select", "rev": .number(Double(rev)), "layer": layer, "object": object]
+    }
+
+    @MainActor
+    func testDrawingSelectionIsBoundToCurrentLayerAndRevision() async throws {
+        let display = PresentationDisplay()
+        _ = display.bind(a)
+        _ = display.receive(try frame(sheet, on: a, rev: 1, event: "start"))
+        let live = try XCTUnwrap(display.main)
+        let select = display.selectDrawing(pick(), for: live)
+        XCTAssertEqual(select?.encoded(), #"{"action":"select","callId":"home","floorVersion":1,"id":"p1","layer":"lo","object":0,"rev":1,"t":"call.present"}"#)
+        for invalid in [pick(2), pick(layer: "other"), pick(layer: .null), pick(object: .null),
+                        pick(object: -1), pick(object: 400), pick(object: 0.5), pick(object: true),
+                        ["crewSheet": 1, "type": "select", "rev": 1, "layer": "lo", "object": 1, "id": "p2"]] {
+            XCTAssertNil(display.selectDrawing(invalid, for: live))
+        }
+        let extra = #""op":{"kind":"add","layer":{"id":"other","svg":"<circle/>"}}"#
+        _ = display.receive(try frame(extra, on: a, rev: 2))
+        XCTAssertEqual(display.drawing?.selection?.layer, "lo")
+        XCTAssertEqual(display.drawing?.selection?.object, 0)
+        XCTAssertNil(display.selectDrawing(pick(), for: live))
+        let clear = display.selectDrawing(pick(2, layer: .null, object: .null), for: live)
+        XCTAssertEqual(clear?.encoded(), #"{"action":"select","callId":"home","floorVersion":1,"id":"p1","layer":null,"object":null,"rev":2,"t":"call.present"}"#)
+        XCTAssertNil(display.drawing?.selection)
+        XCTAssertNotNil(display.selectDrawing(pick(2), for: live))
+        let replacement = #""op":{"kind":"replace","layer":{"id":"lo","svg":"<text>new</text>"}}"#
+        _ = display.receive(try frame(replacement, on: a, rev: 3))
+        XCTAssertNil(display.drawing?.selection)
+        XCTAssertNotNil(display.selectDrawing(pick(3), for: live))
+        _ = display.receive(try frame(#""op":{"kind":"erase","ids":["lo"]}"#, on: a, rev: 4))
+        XCTAssertNil(display.drawing?.selection)
+        XCTAssertNil(display.selectDrawing(pick(4), for: live))
+        XCTAssertNotNil(display.selectDrawing(pick(4, layer: "other"), for: live))
+        _ = display.receive(try frame(#""op":{"kind":"clear"}"#, on: a, rev: 5))
+        XCTAssertNil(display.drawing?.selection)
+    }
+
+    @MainActor
+    func testPresentationSelectionCannotCrossServersThumbnailsOrReconnect() async throws {
+        let display = PresentationDisplay()
+        _ = display.bind(a)
+        _ = display.receive(try frame(sheet, on: a, rev: 1, event: "start"))
+        let first = try XCTUnwrap(display.main)
+        XCTAssertNotNil(display.selectDrawing(pick(), for: first))
+        let seat = RoomSeat(agentId: "a", name: "Remote", environment: CallEnvironment(name: "Other", url: "https://other.invalid"), state: .here)
+        let second = PresentationRoute(callId: "home", presenter: seat, floorVersion: 2)
+        _ = display.bind(second)
+        XCTAssertNil(display.drawing?.selection)
+        XCTAssertNil(display.selectDrawing(pick(), for: first))
+        _ = display.receive(try frame(sheet, on: second, rev: 1, id: "p2", event: "start"))
+        let remote = try XCTUnwrap(display.main)
+        XCTAssertNil(display.selectDrawing(pick(), for: first))
+        let selected = display.selectDrawing(pick(), for: remote)
+        XCTAssertEqual(selected?.json["floorVersion"], 2)
+        XCTAssertEqual(selected?.json["id"], "p2")
+        display.swap()
+        XCTAssertNil(display.selectDrawing(pick(), for: remote))
+        XCTAssertNil(display.selectDrawing(pick(), for: try XCTUnwrap(display.main)))
+        display.swap()
+        XCTAssertEqual(display.drawing(for: remote)?.selection?.layer, "lo")
+        var lost = second
+        lost.online = false
+        _ = display.bind(lost)
+        XCTAssertNil(display.drawing?.selection)
+        XCTAssertNil(display.selectDrawing(pick(), for: remote))
+        _ = display.bind(second)
+        XCTAssertNil(display.selectDrawing(pick(), for: remote))
+        _ = display.receive(try frame(sheet, on: second, rev: 1, id: "p2", event: "snapshot"))
+        XCTAssertNil(display.drawing?.selection)
+        XCTAssertNotNil(display.selectDrawing(pick(), for: try XCTUnwrap(display.main)))
+        _ = display.receive(try frame(#""op":{"kind":"clear"}"#, on: second, rev: 3, id: "p2"))
+        XCTAssertNil(display.selectDrawing(pick(), for: remote))
+        _ = display.receive(try frame(sheet, on: second, rev: 3, id: "p2", event: "snapshot"))
+        XCTAssertEqual(display.drawing?.selection?.layer, "lo")
+        let changed = sheet.replacingOccurrences(of: "<rect/>", with: "<circle/>")
+        _ = display.receive(try frame(changed, on: second, rev: 4, id: "p2", event: "snapshot"))
+        XCTAssertNil(display.drawing?.selection)
+    }
+
+    @MainActor
+    func testDemoInputUsesTheShownFloorEpochAndFieldWithoutAnOutboxEntry() async throws {
+        let display = PresentationDisplay()
+        _ = display.bind(a)
+        _ = display.receive(try frame(interactive, on: a, rev: 1, kind: "demo", event: "start"))
+        let shown = try XCTUnwrap(display.main)
+        let click = try XCTUnwrap(display.input(.click(x: 959, y: 0), epoch: 7, for: shown))
+        XCTAssertEqual(click.encoded(), #"{"action":"demo","callId":"home","floorVersion":1,"id":"p1","input":{"epoch":7,"op":"click","x":959,"y":0},"t":"call.present"}"#)
+        XCTAssertEqual(display.input(.take, epoch: 7, for: shown)?.json["input"], ["op": "take", "epoch": 7])
+        XCTAssertNil(display.input(.release, epoch: 7, for: shown))
+        XCTAssertNil(display.input(.click(x: 960, y: 0), epoch: 7, for: shown))
+        XCTAssertNil(display.input(.scroll(x: 10, y: 20, dy: -1201), epoch: 7, for: shown))
+        XCTAssertNil(display.input(.scroll(x: 10, y: 20, dy: 0), epoch: 7, for: shown))
+        let text = DemoInput.fill(field: 24, value: SecretValue("example-only"))
+        XCTAssertNil(display.input(text, epoch: 7, for: shown))
+        _ = display.receive(try frame(typing, on: a, rev: 4, kind: "demo"))
+        XCTAssertNil(display.input(text, epoch: 7, for: shown))
+        XCTAssertNil(display.input(.take, epoch: 8, for: shown))
+        XCTAssertNil(display.input(.fill(field: 23, value: SecretValue("stale")), epoch: 8, for: shown))
+        XCTAssertNil(display.input(.fill(field: 24, value: SecretValue("a\0b")), epoch: 8, for: shown))
+        XCTAssertNil(display.input(.fill(field: 24, value: SecretValue(String(repeating: "🐦", count: 129))), epoch: 8, for: shown))
+        let apply = try XCTUnwrap(display.input(text, epoch: 8, for: shown))
+        XCTAssertEqual(apply.json["input"], ["op": "fill", "field": 24, "value": "example-only", "epoch": 8])
+        XCTAssertFalse(String(reflecting: apply).contains("example-only"))
+        XCTAssertNil(apply.clientId)
+        let connection = CrewConnection(url: URL(string: "ws://test.invalid/ws")!)
+        let sent = await connection.sendCallFrame(apply)
+        let snapshot = await connection.snapshot
+        XCTAssertFalse(sent)
+        XCTAssertTrue(snapshot.outbox.isEmpty)
+        XCTAssertEqual(display.input(.scroll(x: 100, y: 50, dy: -150), epoch: 8, for: shown)?.json["input"],
+                       ["op": "scroll", "x": 100, "y": 50, "dy": -150, "epoch": 8])
+        XCTAssertEqual(display.input(.release, epoch: 8, for: shown)?.json["input"], ["op": "release", "epoch": 8])
+    }
+
+    @MainActor
+    func testDemoDraftSurvivesOnlyForCorrectionOnItsLiveField() async throws {
+        let display = PresentationDisplay()
+        _ = display.bind(a)
+        _ = display.receive(try frame(typing, on: a, rev: 1, kind: "demo", event: "start"))
+        let live = try XCTUnwrap(display.main)
+        let field = try XCTUnwrap(display.demo?.field)
+        var draft = DemoDraft()
+        draft.editing = true
+        draft.text = "abcd"
+        var sent: [ClientFrame] = []
+        func send(_ value: SecretValue) -> Bool {
+            guard let frame = display.input(.fill(field: field, value: value), epoch: 8, for: live) else { return false }
+            sent.append(frame)
+            return true
+        }
+        draft.submit(using: .standard) { _ in false }
+        XCTAssertTrue(draft.editing)
+        XCTAssertEqual(draft.text, "abcd")
+        draft.submit(using: .standard, apply: send)
+        XCTAssertFalse(draft.editing)
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertNil(sent.first?.clientId)
+        XCTAssertFalse(String(reflecting: draft).contains("abcd"))
+        let refusal = #""demo":{"jpeg":"/9j/2Q==","paused":false,"action":"Use at most 3 characters","epoch":8,"caller":true,"field":24,"fieldRules":{"maxLength":3,"numeric":false}}"#
+        _ = display.receive(try frame(refusal, on: a, rev: 2, kind: "demo"))
+        let rules = try XCTUnwrap(display.demo?.fieldRules)
+        draft.editing = true
+        XCTAssertEqual(draft.text, "abcd")
+        XCTAssertNotNil(rules.problem(for: draft.text))
+        draft.submit(using: rules, apply: send)
+        XCTAssertTrue(draft.editing)
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertFalse(send(SecretValue("AB🐦")))
+        draft.text = "A🐦"
+        draft.submit(using: rules, apply: send)
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent.last?.json["input"], ["op": "fill", "field": 24, "value": "A🐦", "epoch": 8])
+        _ = display.receive(try frame(refusal.replacingOccurrences(of: "24", with: "25"), on: a, rev: 3, kind: "demo"))
+        XCTAssertFalse(send(SecretValue("old")))
+        _ = display.receive(try frame(refusal.replacingOccurrences(of: #""epoch":8"#, with: #""epoch":9"#), on: a, rev: 4, kind: "demo"))
+        XCTAssertFalse(send(SecretValue("old")))
+        _ = display.bind(b)
+        _ = display.receive(try frame(typing, on: b, rev: 1, id: "p2", kind: "demo", event: "start"))
+        XCTAssertFalse(send(SecretValue("old")))
+        XCTAssertEqual(sent.count, 2)
+    }
+
+    func testDemoFieldLimitsMatchBrowserInputs() {
+        let numeric = DemoFieldRules(maxLength: 256, numeric: true)
+        for value in ["", "0", "-2", ".125", "1.25e+3"] { XCTAssertNil(numeric.problem(for: value)) }
+        for value in ["e", "+12", "1.", "NaN", "1e999", "0x20", "2\n"] { XCTAssertNotNil(numeric.problem(for: value)) }
+        let empty = DemoFieldRules(maxLength: 0, numeric: false)
+        XCTAssertNil(empty.problem(for: ""))
+        XCTAssertNotNil(empty.problem(for: "a"))
+        XCTAssertNotNil(DemoFieldRules.standard.problem(for: "\0"))
+        XCTAssertNil(DemoFieldRules.standard.problem(for: String(repeating: "🐦", count: 128)))
+    }
+
+    @MainActor
+    func testOnlyResumeAdvertisesInteractiveHandback() async throws {
+        let display = PresentationDisplay()
+        _ = display.bind(a)
+        let paused = interactive.replacingOccurrences(of: #""paused":false"#, with: #""paused":true"#)
+        _ = display.receive(try frame(paused, on: a, rev: 1, kind: "demo", event: "snapshot"))
+        let live = try XCTUnwrap(display.main)
+        XCTAssertEqual(display.control(.resume, for: live)?.encoded(), #"{"action":"resume","callId":"home","floorVersion":1,"id":"p1","interactive":true,"t":"call.present"}"#)
+        XCTAssertNil(display.control(.sync, for: live)?.json["interactive"])
+        XCTAssertNil(display.control(.stop, for: live)?.json["interactive"])
+        _ = display.receive(try frame(interactive, on: a, rev: 2, kind: "demo"))
+        XCTAssertNil(display.control(.pause, for: live)?.json["interactive"])
+        XCTAssertNil(display.input(.take, epoch: 7, for: live)?.json["interactive"])
+    }
+
+    @MainActor
+    func testDemoControlsAreUnavailableOnLegacyPausedDisconnectedAndFrozenFrames() async throws {
+        let display = PresentationDisplay()
+        _ = display.bind(a)
+        _ = display.receive(try frame(demo, on: a, rev: 1, kind: "demo", event: "start"))
+        let shown = try XCTUnwrap(display.main)
+        XCTAssertNil(display.input(.back, epoch: 7, for: shown))
+        let paused = interactive.replacingOccurrences(of: #""paused":false"#, with: #""paused":true"#)
+        _ = display.receive(try frame(paused, on: a, rev: 2, kind: "demo"))
+        XCTAssertNil(display.input(.back, epoch: 7, for: shown))
+        _ = display.receive(try frame(interactive, on: a, rev: 3, kind: "demo"))
+        XCTAssertEqual(display.input(.back, epoch: 7, for: shown)?.json["input"], ["epoch": 7, "op": "back"])
+        XCTAssertTrue(display.canSendDemoInput(for: shown))
+        XCTAssertNil(display.bind(a, switching: true))
+        XCTAssertFalse(display.canSendDemoInput(for: shown))
+        XCTAssertNil(display.control(.pause, for: shown))
+        XCTAssertNil(display.control(.stop, for: shown))
+        XCTAssertNotNil(display.control(.sync, for: shown))
+        XCTAssertNil(display.input(.back, epoch: 7, for: shown))
+        XCTAssertNil(display.bind(a, switching: false))
+        XCTAssertTrue(display.canSendDemoInput(for: shown))
+        XCTAssertNotNil(display.input(.back, epoch: 7, for: shown))
+        var lost = a
+        lost.online = false
+        _ = display.bind(lost)
+        XCTAssertNil(display.input(.back, epoch: 7, for: shown))
+        _ = display.bind(a)
+        XCTAssertNil(display.input(.back, epoch: 7, for: shown))
+        _ = display.receive(try frame(typing, on: a, rev: 4, kind: "demo", event: "snapshot"))
+        XCTAssertNil(display.input(.back, epoch: 7, for: shown))
+        XCTAssertEqual(display.input(.forward, epoch: 8, for: shown)?.json["input"], ["epoch": 8, "op": "forward"])
+        _ = display.bind(b)
+        _ = display.receive(try frame(interactive, on: b, rev: 1, id: "p2", kind: "demo", event: "start"))
+        let live = try XCTUnwrap(display.main)
+        XCTAssertEqual(display.demo(for: shown)?.jpeg, "/9j/2Q==")
+        XCTAssertNil(display.input(.fill(field: 24, value: SecretValue("stale")), epoch: 8, for: shown))
+        display.swap()
+        XCTAssertNil(display.input(.back, epoch: 7, for: live))
+        display.swap()
+        XCTAssertEqual(display.input(.back, epoch: 7, for: live)?.json["floorVersion"], 2)
+    }
+
+    func testDemoCoordinatesAreRelativeToTheFittedImage() {
+        let size = CGSize(width: 320, height: 200)
+        XCTAssertEqual(DemoInput.pointer(at: CGPoint(x: 160, y: 100), in: size), .click(x: 480, y: 300))
+        XCTAssertEqual(DemoInput.pointer(at: CGPoint(x: 319.9, y: 199.9), in: size), .click(x: 959, y: 599))
+        XCTAssertEqual(DemoInput.pointer(at: .zero, in: size, scroll: 50), .scroll(x: 0, y: 0, dy: 150))
+        XCTAssertEqual(DemoInput.pointer(at: .zero, in: size, scroll: -600), .scroll(x: 0, y: 0, dy: -1200))
+        XCTAssertNil(DemoInput.pointer(at: .zero, in: size, scroll: 0))
+        XCTAssertNil(DemoInput.pointer(at: CGPoint(x: -1, y: 10), in: size))
+        XCTAssertNil(DemoInput.pointer(at: CGPoint(x: 0, y: 200), in: size))
+        XCTAssertNil(DemoInput.pointer(at: .zero, in: .zero))
     }
 
     @MainActor

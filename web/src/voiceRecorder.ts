@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { startVoiceMessage } from "./audio/index.ts";
+import { browsingOnly } from "./environments.ts";
 import { calls } from "./callSession.ts";
 import { toast } from "./toast.ts";
 
@@ -62,7 +63,7 @@ class VoiceRecorder {
   }
 
   async start(owner: string, onLimit: () => void): Promise<void> {
-    if (calls.getState()) return;
+    if (browsingOnly || calls.getState()) return;
     if (this.state) this.cancel();
     const token = ++this.token;
     this.set({ owner, since: null });

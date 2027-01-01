@@ -107,6 +107,8 @@ test("the meeting shows the bird's actual browser and backend writes, while keep
   page.on("pageerror", (e) => errors.push(e.message));
   try {
     const callId = await start(page, app, url);
+    await page.getByRole("button", { name: "Mute microphone", exact: true }).click();
+    await expect.poll(() => (app.calls as CallManager).hearingNow(callId)).toBe(false);
     const timings: number[] = [];
     const offsets: number[] = [];
     for (const [index, label] of ["Input", "Mid", "Found"].entries()) {
@@ -120,7 +122,7 @@ test("the meeting shows the bird's actual browser and backend writes, while keep
     const pane = page.locator(".presentation");
     await expect(pane).toHaveAttribute("data-rev", "4");
     const layer = pane.frameLocator("iframe").locator('[data-layer="n0"]');
-    await expect(layer).toHaveCSS("opacity", "0.25");
+    await expect(layer).toHaveCSS("opacity", "0.56");
     await expect.poll(() => app.calls.activeCall("alpha")?.transcript.some((line) => line.text.includes("Input"))).toBe(true);
     await app.meeting.switch(callId, { agentId: "beta" });
     await expect(page.locator(".meet-bird.is-active")).toContainText("Beta");
@@ -181,6 +183,137 @@ test("the meeting shows the bird's actual browser and backend writes, while keep
     await page.getByRole("button", { name: "End call" }).click();
     await expect(pane).toHaveCount(0);
     expect(errors).toEqual([]);
+  } finally {
+    await page.close();
+    await app.cleanup();
+    target.close();
+  }
+});
+
+test("take over the same app, edit and navigate, ask the speaker, then leave a frozen view", async ({ page }) => {
+  test.setTimeout(100_000);
+  const target = await testBoard(160);
+  const { url, app, threads, issue } = await setup(target.port);
+  try {
+    const callId = await start(page, app, url);
+    const speak = (text: string) => (app.calls as CallManager).utterance(callId, Buffer.from("FAKE:" + text), "audio/wav", randomUUID());
+    await speak("Switch to Beta.");
+    await expect(page.locator(".meet-bird.is-active")).toContainText("Beta");
+    const { id } = await issue("beta", "demo", { op: "start", target: "projects" });
+    const demo = (body: object, status = 200) => issue("beta", "demo", { ...body, presentationId: id }, status);
+    const pane = page.locator(".presentation");
+    const live = pane.getByRole("application", { name: "Live test app" });
+    const field = pane.getByRole("textbox", { name: "Test data" });
+    const button = (name: string) => pane.getByRole("button", { name, exact: true });
+    const at = async (x: number, y: number) => {
+      const rect = (await live.boundingBox())!;
+      return [rect.x + x * rect.width / 960, rect.y + y * rect.height / 600] as const;
+    };
+    const click = async (x: number, y: number) => page.mouse.click(...await at(x, y));
+    await expect(live).toBeVisible();
+    await painted(page, "ready");
+    await demo({ op: "fill", target: "Name", value: "From the bird" });
+    await click(545, 225);
+    const first = await painted(page, "saved");
+    expect(target.state()).toMatchObject({ saved: "From the bird", clicks: 1 });
+    const { lastPoint } = target.state();
+    expect(Math.abs(lastPoint.x - 545)).toBeLessThanOrEqual(1);
+    expect(Math.abs(lastPoint.y - 225)).toBeLessThanOrEqual(1);
+    console.log({ callerClickToPaintMs: first - target.state().clickAt, lastPoint });
+    await demo({ op: "click", target: "Save" }, 409);
+    await demo({ op: "resume" }, 409);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(button("Give back")).toBeVisible();
+    await live.focus();
+    await page.keyboard.press("ArrowLeft");
+    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Fast keys");
+    await expect(field).toHaveValue("Fast keys");
+    await field.press("Escape");
+    await expect(field).toHaveCount(0);
+    await click(220, 390);
+    await expect(pane.getByText("Choose a safe test control")).toBeVisible();
+    await expect(field).toHaveCount(0);
+    const socket = app.hub.callSockets.get(callId)!;
+    let refreshed = false;
+    const refresh = (data: unknown, binary: boolean) => {
+      if (binary) return;
+      const frame = JSON.parse(String(data));
+      if (frame.t !== "call.present" || frame.input?.op !== "click") return;
+      socket.off("message", refresh);
+      refreshed = true;
+      app.meeting.controlPresentation(callId, { action: "sync", floorVersion: frame.floorVersion });
+    };
+    socket.prependListener("message", refresh);
+    await click(310, 225);
+    await page.keyboard.type("Fast entry");
+    await expect.poll(() => refreshed).toBe(true);
+    await expect(field).toHaveValue("Fast entry");
+    await field.press("Escape");
+    await expect(live).toBeVisible();
+    await click(310, 225);
+    await expect(field).toBeVisible();
+    const tooLong = "x".repeat(161);
+    await field.fill(tooLong);
+    await button("Apply").click();
+    await expect(field).toHaveJSProperty("validationMessage", "Use at most 160 characters.");
+    await expect(field).toHaveValue(tooLong);
+    const privateText = "Fixture-" + randomUUID().repeat(3) + "-Osprey";
+    await field.fill(privateText);
+    await button("Zoom in").click();
+    await button("Apply").click();
+    await expect(field).toHaveCount(0);
+    await expect(pane.getByText("Field filled. Drag to pan, then save in the app.")).toBeVisible();
+    await button("Fit demo").click();
+    await button("Give back").click();
+    await expect(button("Take control")).toBeVisible();
+    await demo({ op: "click", target: "Save" });
+    await expect.poll(() => target.state().saved).toBe(privateText);
+    await expect.poll(async () => (await demo({ op: "inspect" })).text).toContain("Write complete 2");
+    expect((await demo({ op: "inspect" })).text).not.toMatch(/Fix…|Fixtur|O-s-p-r-e-y/);
+    await speak("Has that test change appeared?");
+    await expect.poll(() => app.fake.sentTo(threads.beta).join(" ")).toContain("that test change");
+    expect(app.fake.sentTo(threads.beta).join(" ")).not.toMatch(/Fix…|Fixtur|O-s-p-r-e-y/);
+    await click(690, 130);
+    await expect(button("Give back")).toBeVisible();
+    const view = async () => (await demo({ op: "inspect" })).text;
+    await expect.poll(view).toContain("Project details");
+    await page.mouse.move(...await at(740, 277));
+    await page.mouse.down();
+    for (const y of [224, 171, 120, 71, 20]) {
+      await page.mouse.move(...await at(740, y));
+      await page.waitForTimeout(60);
+    }
+    await page.mouse.up();
+    await expect.poll(view).toContain("Earlier changes");
+    expect(await view()).toContain('"scrollY":0');
+    await page.mouse.move(...await at(440, 290));
+    await page.mouse.wheel(0, 130);
+    await expect.poll(view).toContain("More details");
+    await speak("What did I just open?");
+    await expect.poll(() => app.fake.sentTo(threads.beta).find(line => line.includes("just open"))).toContain("More details");
+    const questions = app.fake.sentTo(threads.beta).join(" ");
+    expect(questions).toContain("Details");
+    expect(questions).toContain("Caller in control");
+    expect(questions).not.toContain(privateText);
+    await button("Back").click();
+    await expect.poll(view).toContain("Project");
+    await expect.poll(view).toContain("Save");
+    await button("Forward").click();
+    await expect.poll(view).toContain("More details");
+    await speak("Switch to Alpha.");
+    await expect(page.locator(".meet-bird.is-active")).toContainText("Alpha");
+    await expect(live).toHaveCount(0);
+    await expect(button("Give back")).toHaveCount(0);
+    const frozen = pane.getByRole("img", { name: "projects", exact: true });
+    await expect(frozen).toBeVisible();
+    const before = await frozen.getAttribute("src");
+    await pane.locator(".presentation-viewport").click();
+    expect(await frozen.getAttribute("src")).toBe(before);
+    await demo({ op: "click", target: "Save" }, 409);
+    expect(app.fake.sentTo(threads.alpha).join(" ")).not.toMatch(/Fixture-|More details|lastCallerClick/);
+    expect(target.state()).toMatchObject({ clicks: 2, blocked: 0 });
   } finally {
     await page.close();
     await app.cleanup();

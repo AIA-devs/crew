@@ -285,7 +285,13 @@ export class T3Reader {
     return row ? this.toRun(row) : null;
   }
 
-  ranOn(threadId: string): string | null {
+  ranOn(threadId: string, runId?: string): string | null {
+    if (runId !== undefined) {
+      const row = this.query(sql => sql(`SELECT provider_instance_id AS instance FROM orchestration_v2_projection_runs
+        WHERE thread_id = ? AND run_id = ? AND status <> 'queued'
+        AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)`).get(threadId, runId));
+      return str(row?.instance);
+    }
     const row = this.query((sql) =>
       sql(
         "SELECT provider_instance_id AS instance FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status <> 'queued' AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL) AND provider_instance_id IS NOT NULL ORDER BY ordinal DESC LIMIT 1",
@@ -590,6 +596,26 @@ export class T3Reader {
     } catch {
       return null;
     }
+  }
+
+  projectRoutes(resolveDefault: (id: string, legacy: ModelSelection | null) => ModelSelection | null) {
+    return this.query(sql => {
+      const hasDefault = sql("SELECT 1 FROM pragma_table_info('projection_projects') WHERE name = 'default_model_selection_json'").get();
+      const projects = sql(`SELECT project_id, title, workspace_root, ${hasDefault ? "default_model_selection_json" : "NULL"} AS legacy
+        FROM projection_projects WHERE deleted_at IS NULL`).all();
+      const defaults = projects.map(row => {
+        const selected = resolveDefault(String(row.project_id), selectionOf(json(row.legacy)));
+        return { root: String(row.workspace_root), name: String(row.title), instanceId: selected?.instanceId ?? null, model: selected?.model ?? null };
+      });
+      const threads = sql(`SELECT DISTINCT p.workspace_root AS root, p.title AS name,
+          json_extract(t.payload_json, '$.modelSelection.instanceId') AS instance,
+          json_extract(t.payload_json, '$.modelSelection.model') AS model
+        FROM projection_projects p JOIN orchestration_v2_projection_threads t ON t.project_id = p.project_id
+        WHERE p.deleted_at IS NULL AND t.deleted_at IS NULL AND t.archived_at IS NULL AND json_valid(t.payload_json)`).all();
+      return defaults.concat(threads.flatMap(({ root, name, instance, model }) =>
+        typeof root === "string" && typeof name === "string" && typeof instance === "string" && instance
+          ? [{ root, name, instanceId: instance, model: textOrNull(model) }] : []));
+    });
   }
 
   projectIdForRoot(root: string): string | null {

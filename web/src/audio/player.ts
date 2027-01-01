@@ -120,9 +120,10 @@ export function createPlayer(options: PlayerOptions = {}): Player {
       decoding = decoding
         .then(async () => {
           const buffer = await decoded;
+          if (mine !== generation) return;
           pending -= 1;
           if (greeting) pendingQuiet -= 1;
-          if (mine === generation && buffer) play(context, faster(context, buffer, options.rate?.() ?? 1), greeting, opts);
+          if (buffer) play(context, faster(context, buffer, options.rate?.() ?? 1), greeting, opts);
           else settle();
         })
         .catch((error: unknown) => {
@@ -149,7 +150,10 @@ export function createPlayer(options: PlayerOptions = {}): Player {
     },
     stopAll() {
       if (ducked) setGain(false);
+      const hadAudio = busy();
       generation += 1;
+      decoding = Promise.resolve();
+      pending = pendingQuiet = 0;
       nextStart = 0;
       for (const source of [...sources]) {
         source.onended = null;
@@ -158,10 +162,9 @@ export function createPlayer(options: PlayerOptions = {}): Player {
         } catch {}
         source.disconnect();
       }
-      const hadSources = sources.size > 0;
       sources.clear();
       quiet.clear();
-      if (hadSources) settle();
+      if (hadAudio) settle();
       else signal();
     },
     isPlaying() {

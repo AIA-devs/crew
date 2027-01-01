@@ -1,4 +1,5 @@
 import { UserError } from "../errors.ts";
+import { svgAttributeProblem } from "../sheet/svg.ts";
 
 type Options = Record<string, unknown>;
 type Point = { x: number; y: number };
@@ -18,6 +19,13 @@ function integer(value: unknown, min: number, max: number): number {
 function tone(value: unknown = "c1"): string {
   if (typeof value !== "string" || !["c1", "c2", "c3", "c4", "mute"].includes(value)) throw new UserError("Choose c1, c2, c3, c4 or mute.");
   return value;
+}
+
+function object(name: string, svg: string, fallback = name): string {
+  name = name.trim().replace(/\s+/gu, " ");
+  if (svgAttributeProblem("data-object", name)) name = fallback;
+  const escaped = name.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return `<g data-object="${escaped}">${svg}</g>`;
 }
 
 function label(value: unknown, x: number, y: number, width: number, color = "", size = 48, caption = false): string {
@@ -46,16 +54,16 @@ function strip(input: unknown): string {
     if (value === null) continue;
     const x = left + (i + 0.5) * width;
     const box = `x="${x - width / 2 + 5}" y="${center - 47}" width="${width - 10}" height="94" rx="18"`;
-    if (i === at) parts.push(`<rect class="soft ${color}" ${box}/>`);
-    parts.push(`<rect class="box ${i === at ? color : "mute"}" ${box} stroke-width="${i === at ? 6 : 3}"/>`);
-    parts.push(label(value, x, center, width - 28, i === at ? color : "", 54));
-    if (p.index) parts.push(label(i, x, center - 82, width - 28, i === at ? color : "mute", 48));
+    const fill = i === at ? `<rect class="soft ${color}" ${box}/>` : "";
+    const outline = `<rect class="box ${i === at ? color : "mute"}" ${box} stroke-width="${i === at ? 6 : 3}"/>`;
+    const index = p.index ? label(i, x, center - 82, width - 28, i === at ? color : "mute", 48) : "";
+    parts.push(object(`index ${i}`, fill + outline + label(value, x, center, width - 28, i === at ? color : "", 54) + index));
   }
   if (p.tag !== undefined) {
     const target = at < 0 ? 600 : left + (at + 0.5) * width;
     const space = typeof p.tag === "string" ? Math.min(912, Math.max(100, [...p.tag].length * 34)) : 220;
     const x = Math.max(30 + space / 2, Math.min(1170 - space / 2, target));
-    parts.push(label(p.tag, x, center + 81, space, color));
+    parts.push(label(p.tag, x, center + 90, space, color));
   }
   return parts.join("");
 }
@@ -88,7 +96,7 @@ function connection(raw: unknown, fallback: string): string {
   const side = a.x === 1020 ? -1 : a.x === 180 ? 1 : Math.sign(dy);
   const vertical = !dx;
   const x = vertical ? midX + side * 124 : !dy ? midX : a.x + (wide ? 110 : -82) * Math.sign(dx);
-  const y = vertical ? midY - 33 * Math.sign(dy) : !dy ? midY + yShift * 3.2 : midY + (wide ? 0 : 34 * Math.sign(dy));
+  const y = vertical ? midY - 12 * Math.sign(dy) : !dy ? midY + yShift * 3.2 : midY + (wide ? 0 : 34 * Math.sign(dy));
   const width = vertical ? 156 : !dy ? (wide ? 370 : 144) : 152;
   return path + label(caption, x, y, width, color, 48, true);
 }
@@ -105,10 +113,14 @@ function grid(input: unknown): string {
   for (const [id, value] of Object.entries(nodes)) {
     const { x, y } = slot(Number(id));
     const box = `x="${x-136}" y="${y-55}" width="272" height="110" rx="20"`;
-    parts.push(`<rect class="soft ${color}" ${box}/><rect class="box ${color}" stroke-width="4" ${box}/>`);
-    parts.push(label(value, x, y, 246, "", 50));
+    parts.push(object(`node ${id}`, `<rect class="soft ${color}" ${box}/><rect class="box ${color}" stroke-width="4" ${box}/>` +
+      label(value, x, y, 246, "", 50)));
   }
-  for (const link of links) parts.push(connection(link, color));
+  for (const link of links) {
+    const shape = connection(link, color);
+    const [a, b] = link;
+    parts.push(object(`link ${nodes[a] ?? a} → ${nodes[b] ?? b}`, shape, `link ${a} → ${b}`));
+  }
   if (p.note !== undefined) {
     if (!Array.isArray(p.note) || p.note.length !== 2) throw new UserError("Place a note with [slot, label].");
     const point = slot(p.note[0]);
@@ -132,12 +144,13 @@ function table(input: unknown): string {
     if (!Array.isArray(row) || row.length !== columns) throw new UserError("Match each row to the column count.");
     const y = 90 + i * 100;
     const active = i === at + 1 && i > 0;
-    if (active) parts.push(`<rect class="soft ${color}" x="${left}" y="${y-45}" width="${width * columns}" height="90"/>`);
+    if (active) parts.push(`<rect data-decoration="" class="soft ${color}" x="${left}" y="${y-45}" width="${width * columns}" height="90"/>`);
     for (const [j, value] of row.entries()) {
       const shade = i === 0 || value === null ? "mute" : active ? color : "";
-      parts.push(label(value === null && i > 0 ? "NULL" : value, left + (j + 0.5) * width, y, width - 34, shade, i === 0 ? 48 : 54));
+      const cell = label(value === null && i > 0 ? "NULL" : value, left + (j + 0.5) * width, y, width - 34, shade, i === 0 ? 48 : 54);
+      parts.push(object(i ? `row ${i}${j ? ` (${row[0] ?? "NULL"})` : ""}, ${p.head[j]}` : `column ${j + 1}`, cell, `row ${i}, column ${j + 1}`));
     }
-    if (i < p.rows.length) parts.push(`<path class="line mute" stroke-width="${i ? 2 : 4}" opacity="${i ? 0.38 : 0.9}" d="M${left} ${y+50}h${width*columns}"/>`);
+    if (i < p.rows.length) parts.push(`<path data-decoration="" class="line mute" stroke-width="${i ? 2 : 4}" opacity="${i ? 0.38 : 0.9}" d="M${left} ${y+50}h${width*columns}"/>`);
   }
   if (p.tag !== undefined) parts.push(label(p.tag, 600, 210 + p.rows.length * 100, 920, color));
   return parts.join("");

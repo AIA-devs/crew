@@ -86,11 +86,21 @@ public struct MeetingLayout: Sendable {
         let joining = floor.pendingSpeaker.map { Self.key($0, home: home) }
         let choices = floor.scopes.map { MeetingOrchestrator.rows($0, home: home, live: live, blocked: blocked, pressed: pressed) }
         orchestrators = choices
+        func displayName(_ seat: RoomSeat) -> String {
+            guard Self.remote(seat, home: home) == nil else { return seat.name }
+            return agents.first { $0.id == seat.agentId }?.name ?? seat.name
+        }
+        let seats = floor.participants + [floor.activeSpeaker]
         func bird(_ seat: RoomSeat) -> MeetingBird {
             let key = Self.key(seat, home: home)
             let place = Self.remote(seat, home: home)
             let agent = place == nil ? agents.first { $0.id == seat.agentId } : nil
-            let name = agent?.name ?? seat.name
+            let raw = displayName(seat)
+            let duplicate = seats.contains {
+                $0.agentId != seat.agentId && Self.remote($0, home: home)?.lowercased() == place?.lowercased() &&
+                displayName($0).caseInsensitiveCompare(raw) == .orderedSame
+            }
+            let name = duplicate ? "\(raw) (\(seat.agentId))" : raw
             let server = place ?? home
             let label = [name, server].compactMap { $0 }.joined(separator: " on ")
             let target = place.map { SwitchTarget.server($0, agentId: seat.agentId) } ?? .agent(seat.agentId)
@@ -161,7 +171,15 @@ public struct MeetingLayout: Sendable {
                     return true
                 }
             }
-            return tiles.isEmpty ? nil : RoomGroup(id: group.id, heading: group.heading, tiles: tiles)
+            let labeled = tiles.map { tile in
+                guard case .agent(let id) = tile.to,
+                      input.agents.contains(where: { $0.id != id && $0.name.caseInsensitiveCompare(tile.name) == .orderedSame }) else { return tile }
+                var choice = tile
+                choice.name += " (\(id))"
+                choice.label += " (\(id))"
+                return choice
+            }
+            return labeled.isEmpty ? nil : RoomGroup(id: group.id, heading: group.heading, tiles: labeled)
         }
     }
 
@@ -170,12 +188,13 @@ public struct MeetingLayout: Sendable {
         return [speaker.name, speaker.environment?.name].compactMap { $0 }.joined(separator: " · ")
     }
 
-    public static func captions(_ transcript: [TranscriptLine], unspoken: [Int], anchorName: String) -> [CallCaption] {
+    public static func captions(_ transcript: [TranscriptLine], unspoken: [Int], anchorName: String, floor: MeetingFloor? = nil) -> [CallCaption] {
         var lines: [CallCaption] = []
         for index in transcript.indices.reversed() {
             let line = transcript[index]
+            if let floor, !floor.matches(line) { continue }
             guard !line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            let name = label(line.speaker, fallback: anchorName)
+            let name = label(line.speaker ?? floor?.activeSpeaker, fallback: anchorName)
             lines.append(CallCaptions.caption(line, index: index, unspoken: unspoken, agentName: name))
             if lines.count == 2 { break }
         }

@@ -96,7 +96,7 @@ export class LoginAlarm {
 
   noticeFor(agentId: string): Announcement | null {
     const { logins, agents } = this.deps;
-    if (!logins.watching()) return null;
+    if (!logins.watching() || agents.isCodex(agentId)) return null;
     const entry = logins.lostOn(agents.nextInstance(agentId));
     return entry && logins.heldHome(entry.home) ? this.speech(entry) : null;
   }

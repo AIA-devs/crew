@@ -256,6 +256,10 @@ describe("T3Reader on a fixture database", () => {
 
   test("the instance a thread last ran on: the newest run that started, not one queued or cancelled", () => {
     assert.equal(reader.ranOn("t1"), "claudeCrew");
+    assert.equal(reader.ranOn("t1", "r1"), "claudeCrewMicro1");
+    assert.equal(reader.ranOn("t1", "r3"), "claudeCrew");
+    assert.equal(reader.ranOn("t1", "q1"), null);
+    assert.equal(reader.ranOn("q", "q4"), null);
     assert.equal(reader.ranOn("q"), "claudeCrew");
     assert.equal(reader.ranOn("none"), null);
   });

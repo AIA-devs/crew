@@ -486,6 +486,7 @@ export function MessageList({
   calls,
   online,
   session,
+  inCall,
   phase,
   onAnswer,
   onVoiceAnswer,
@@ -500,6 +501,7 @@ export function MessageList({
   calls: Record<string, CallView>;
   online: boolean;
   session: Session | null;
+  inCall: boolean;
   phase: Phase | undefined;
   onAnswer: (questionId: string, value: string) => void;
   onVoiceAnswer: (questionId: string, data: ArrayBuffer, mime: string) => void;
@@ -539,7 +541,6 @@ export function MessageList({
   const last = messages[messages.length - 1];
   const lastSig = last ? `${last.id}:${JSON.stringify(last.body).length}` : "";
   const maxId = shown.reduce((n, m) => Math.max(n, m.id), 0);
-  const inCall = !!session && session.agentId === agent.id;
   const typingWanted = wantsTyping(agent, shown, pending, inCall, Date.now());
   const [typingLeaving, setTypingLeaving] = useState(false);
   const [typingShown, setTypingShown] = useState(typingWanted);

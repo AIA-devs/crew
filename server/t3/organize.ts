@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import WebSocket from "ws";
 import type { T3Cli } from "./cli.ts";
+import type { T3UsageSnapshot } from "./types.ts";
 
 export class T3OrganizeError extends Error {}
 
@@ -18,6 +19,18 @@ export type UploadImage = { type: "image"; name: string; mimeType: string; sizeB
 export type DispatchOutcome = { attached: number; attachError?: string };
 
 type Persist = { threadId: string; messageId: string; attachments: UploadImage[] };
+
+type UsageUpdate = {
+  type?: string;
+  config?: {
+    providers?: unknown[];
+    modelCapabilityProfiles?: Record<string, unknown>;
+    usageLimitSources?: unknown[];
+    environment?: { capabilities?: { usageLimitSources?: boolean } };
+    settings?: { usageLimitSources?: Record<string, { enabled?: boolean }> };
+  };
+  payload?: { providers?: unknown[]; sources?: unknown[]; modelCapabilityProfiles?: Record<string, unknown> };
+};
 
 const RENEW_BEFORE_MS = 3_600_000;
 const SESSION_LABEL = "Crew";
@@ -162,6 +175,58 @@ export class T3Organizer {
     return this.serial(() => this.dispatch({ type: "thread.model-selection.set", commandId: `crew:model:${randomUUID()}`, threadId, modelSelection }));
   }
 
+  cachedProviderUsage(): Promise<T3UsageSnapshot> {
+    return this.cachedProviders(true);
+  }
+
+  cachedProviderModels(): Promise<T3UsageSnapshot> {
+    return this.cachedProviders(false);
+  }
+
+  private async cachedProviders(includeUsage: boolean): Promise<T3UsageSnapshot> {
+    const snapshot: T3UsageSnapshot = { providers: [], sources: [] };
+    const setProviders = (providers: unknown[], profiles?: Record<string, unknown>) => {
+      snapshot.providers = includeUsage ? providers : providers.flatMap(value => {
+        if (!value || typeof value !== "object") return [];
+        const { usageLimits: _limits, auth, ...provider } = value as Record<string, unknown>;
+        return [{ ...provider, auth: { status: (auth as { status?: unknown } | null)?.status } }];
+      });
+      if (profiles) snapshot.modelCapabilityProfiles = profiles;
+      else delete snapshot.modelCapabilityProfiles;
+    };
+    let received = false;
+    let expected: string[] = [];
+    const missing = () => expected.filter(id => !snapshot.sources.some(source => (source as { id?: unknown } | null)?.id === id));
+    const accept = (values: unknown[]) => {
+      for (const update of values) {
+        const event = update as UsageUpdate | null;
+        if ((event?.type === "snapshot" || event?.type === "compactSnapshot") && Array.isArray(event.config?.providers)) {
+          received = true;
+          setProviders(event.config.providers, event.config.modelCapabilityProfiles);
+          if (!includeUsage) continue;
+          if (Array.isArray(event.config.usageLimitSources)) snapshot.sources = event.config.usageLimitSources;
+          if (event.config.environment?.capabilities?.usageLimitSources) {
+            expected = Object.entries(event.config.settings?.usageLimitSources ?? {})
+              .filter(([, value]) => value?.enabled)
+              .map(([id]) => id);
+          }
+        } else if (includeUsage && event?.type === "usageLimitSourcesUpdated" && Array.isArray(event.payload?.sources)) {
+          snapshot.sources = event.payload.sources;
+        } else if (event?.type === "providerStatuses" && Array.isArray(event.payload?.providers)) {
+          setProviders(event.payload.providers, event.payload.modelCapabilityProfiles);
+        }
+      }
+      return received && missing().length === 0;
+    };
+    try {
+      await this.callOnce("subscribeServerConfig", "providers", { usageLimitSources: includeUsage, omitKeybindings: true, workspaceSnapshotsOnDemand: true }, Math.min(5_000, this.timeoutMs), null, accept);
+    } catch {
+    }
+    if (!received) throw new T3OrganizeError("Provider information unavailable");
+    for (const id of missing()) snapshot.sources.push({ id, error: true });
+    return snapshot;
+  }
+
   private serial<T>(task: () => Promise<T>): Promise<T> {
     const next = this.chain.then(task, task);
     this.chain = next.catch(() => {});
@@ -234,7 +299,7 @@ export class T3Organizer {
     }
   }
 
-  private async callOnce(tag: string, label: string, payload: Record<string, unknown>, limitMs: number, persist: Persist | null): Promise<DispatchOutcome> {
+  private async callOnce(tag: string, label: string, payload: Record<string, unknown>, limitMs: number, persist: Persist | null, accept?: (values: unknown[]) => boolean): Promise<DispatchOutcome> {
     const started = this.now();
     const left = () => Math.max(1, limitMs - (this.now() - started));
     const notSent = (detail: string) => new T3NotSentError(`${label}: ${detail}`);
@@ -250,6 +315,7 @@ export class T3Organizer {
     const url = new URL("/ws", origin);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("orchestrationProtocol", "2");
+    if (accept && payload.usageLimitSources === true) url.searchParams.set("clientCapabilities", "httpUsageLimitSources");
     url.searchParams.set("wsTicket", ticket);
     const outcome: DispatchOutcome = { attached: 0 };
     await new Promise<void>((resolve, reject) => {
@@ -284,6 +350,11 @@ export class T3Organizer {
           return;
         }
         for (const message of Array.isArray(frame) ? frame : [frame]) {
+          if (accept && message?._tag === "Chunk" && message.requestId === "1" && Array.isArray(message.values)) {
+            if (accept(message.values)) return finish(null);
+            ws.send(JSON.stringify({ _tag: "Ack", requestId: "1" }));
+            continue;
+          }
           if (message?._tag !== "Exit") continue;
           if (message.requestId === "persist" && !sent) {
             const stored = message.exit?._tag === "Success" ? message.exit.value?.attachments : null;

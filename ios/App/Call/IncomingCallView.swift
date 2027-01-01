@@ -4,18 +4,19 @@ import UIKit
 
 struct IncomingCallView: View {
     let call: CallView
+    let origin: URL
     @Environment(CrewModel.self) private var model
     @State private var replying: Bool = false
     @ScaledMetric(relativeTo: .subheadline) private var markHeight: CGFloat = 11
 
-    private var name: String { model.agentName(call.agentId) }
+    private var name: String { model.callAgentName(call.agentId) }
 
     var body: some View {
         ZStack {
             CallStageBackground()
             VStack(spacing: 0) {
                 header
-                CallFigureView(agentId: call.agentId, name: name, phase: .connecting, variant: .ring, look: model.state.agent(call.agentId)?.look)
+                CallFigureView(agentId: call.agentId, name: name, phase: .connecting, variant: .ring, look: model.calls.line.state.agent(call.agentId)?.look)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.vertical, 12)
                     .accessibilityHidden(true)
@@ -37,7 +38,7 @@ struct IncomingCallView: View {
             CallQuickReplySheet(name: name) { text in
                 replying = false
                 CallHaptics.end()
-                model.calls.replyWithMessage(call, text: text)
+                model.calls.replyWithMessage(call, text: text, on: origin)
             }
             .presentationDetents([.medium, .large])
             .sheetSize(.compact)
@@ -75,7 +76,7 @@ struct IncomingCallView: View {
         HStack(alignment: .top, spacing: 0) {
             CallSolidButton(systemImage: "phone.down.fill", label: "Decline", fill: CallStyle.end, spoken: "Decline call") {
                 CallHaptics.end()
-                model.calls.decline(call)
+                model.calls.decline(call, on: origin)
             }
             Spacer(minLength: 12)
             CallRoundButton(systemImage: "text.bubble", label: "Message", hint: "Decline and reply in the chat") {
@@ -84,7 +85,7 @@ struct IncomingCallView: View {
             Spacer(minLength: 12)
             CallSolidButton(systemImage: "phone.fill", label: "Accept", fill: CallStyle.answer, ink: CallStyle.onAnswer, spoken: "Accept call") {
                 CallHaptics.accept()
-                model.calls.accept(call)
+                model.calls.accept(call, on: origin)
             }
         }
         .frame(maxWidth: 360)

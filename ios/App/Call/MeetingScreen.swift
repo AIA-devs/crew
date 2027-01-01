@@ -15,7 +15,7 @@ struct MeetingScreen: View {
     private var calls: CallController { model.calls }
     private var phase: CallStagePhase { calls.stagePhase ?? .connecting }
     private var lines: [CallCaption] {
-        MeetingLayout.captions(call.transcript, unspoken: session.unspoken, anchorName: model.agentName(session.agentId))
+        MeetingLayout.captions(call.transcript, unspoken: session.unspoken, anchorName: model.callAgentName(session.agentId), floor: call.floor)
     }
 
     var body: some View {
@@ -74,7 +74,7 @@ struct MeetingScreen: View {
                     .fill(calls.connection == .open ? RoomStyle.live : Palette.wait)
                     .frame(width: 7, height: 7)
                     .accessibilityHidden(true)
-                CallTimer(since: CallClock.since(session, calls: model.state.calls))
+                CallTimer(since: CallClock.since(session, calls: model.calls.line.state.calls))
                     .font(.subheadline.monospacedDigit())
                     .fixedSize()
             }
@@ -106,7 +106,9 @@ struct MeetingScreen: View {
                     }
                 }
             }
-            #if !targetEnvironment(macCatalyst)
+            #if targetEnvironment(macCatalyst)
+            MacCallPageButton()
+            #else
             MeetingButton(icon: calls.speaker ? "speaker.wave.2.fill" : "speaker.fill", label: "Speaker",
                           selected: calls.speaker, fill: .clear, ink: calls.speaker ? MeetingStyle.blue : .white) {
                 CallHaptics.toggle()
@@ -203,10 +205,10 @@ struct MeetingScreen: View {
     private var noticesContent: some View {
         VStack(spacing: 8) {
             if let other = calls.otherRing {
-                CallOtherRingCard(call: other, name: model.agentName(other.agentId))
+                CallOtherRingCard(call: other, name: model.callAgentName(other.agentId), origin: calls.line.socket)
             }
             if let problem = session.micProblem {
-                CallProblemCard(problem: problem, agentName: layout.active.name, chatName: model.agentName(session.agentId))
+                CallProblemCard(problem: problem, agentName: layout.active.name, chatName: model.callAgentName(session.agentId))
             }
             if calls.connection != .open {
                 CallOfflineNotice(queued: session.queued)

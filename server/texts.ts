@@ -12,6 +12,10 @@ export const TEXT = {
   t3NotStarting: "T3 isn’t starting new threads right now.",
   t3NotAnswering: "T3 isn’t answering Crew’s commands.",
   runFailed: "The agent’s turn failed.",
+  codexLogin: "Codex could not sign in. Check the Codex account and try again.",
+  codexLimit: (when: string, known: boolean) => known
+    ? `Codex reached its usage limit. Crew will retry after ${when}.`
+    : `Codex reached its usage limit. The reset time is unavailable. Crew will retry at ${when}.`,
   limitPaused: (when: string, account?: string | null) => (account ? `The usage limit of ${account} is reached: paused until ${when}, then Crew continues.` : `Claude’s usage limit is reached: paused until ${when}, then Crew continues.`),
   limitLater: (when: string, account?: string | null) => `${account ? `The usage limit of ${account}` : "Claude’s usage limit"} is still reached: the agent answers after ${when}.`,
   limitResumed: "Claude’s usage limit has reset: Crew continued the paused work.",

@@ -14,6 +14,37 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (76) - 2027-01-02
+
+### Web and iPhone
+
+- Choose birds across servers in Meetings, then call the same group again or edit it from Recents.
+- Browse another project, chat or server while your call, microphone and presentation stay active.
+- Ask for a bird by voice to switch the audio, live captions and your next question while keeping your chat open.
+- Meeting diagrams fit the screen. Tap a part and ask about it, even if you select the next part before transcription finishes.
+- Tap a live demo to try the same test app as the bird, ask about it and hand control back.
+- Open Subscriptions & birds to check shared limits and reset times, see which projects use each account and choose each bird’s model, voice and permissions.
+- Fixed: reconnecting while starting a meeting can no longer join another device’s call with the same bird.
+
+### iPhone
+
+- Crew asks for microphone access before dialing your first call, so you have time to answer the prompt.
+- Fixed: answering or declining a call from the lock screen reaches the server that rang, even when another server is open.
+
+### Mac
+
+- Close the bird’s info panel with × and reopen it from the call header.
+
+### Web
+
+- Close and reopen the bird’s info panel while the call stays on screen.
+
+### Server and agents
+
+- Fixed: a visiting bird can hand the meeting back or pass it to another bird through the host even when it can’t reach the other servers itself.
+- Codex birds can keep using Astra or switch to another available model on their account, with their own limits and reset times.
+- Fixed: private questions stay with the intended bird when a switch fails, a guest leaves or you continue the call on another device.
+
 ## 0.1.0 (74) - 2027-01-01
 
 ### Web and iPhone

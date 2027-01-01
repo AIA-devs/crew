@@ -47,10 +47,45 @@ function operation(value: unknown) {
   }
 }
 
+export type DemoInput = { epoch: number } & (
+  | { op: "take" | "release" | "back" | "forward" }
+  | { op: "click"; x: number; y: number }
+  | { op: "scroll"; x: number; y: number; dy: number }
+  | { op: "fill"; field: number; value: string }
+);
+
+function positive(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+export function validDemoInput(value: unknown): value is DemoInput {
+  const base = ["epoch", "op"];
+  if (!fields(value, [...base, "x", "y", "dy", "field", "value"]) || !positive(value.epoch)) return false;
+  switch (value.op) {
+    case "take": case "release": case "back": case "forward": return fields(value, base);
+    case "fill": return fields(value, [...base, "field", "value"]) && positive(value.field) &&
+      typeof value.value === "string" && value.value.length <= 256 && !value.value.includes("\0");
+    case "click": case "scroll":
+      if (typeof value.x !== "number" || !Number.isInteger(value.x) || value.x < 0 || value.x >= 960 ||
+          typeof value.y !== "number" || !Number.isInteger(value.y) || value.y < 0 || value.y >= 600) return false;
+      return value.op === "click" ? fields(value, [...base, "x", "y"]) : fields(value, [...base, "x", "y", "dy"]) &&
+        typeof value.dy === "number" && Number.isInteger(value.dy) && value.dy !== 0 && Math.abs(value.dy) <= 1200;
+    default: return false;
+  }
+}
+
 function demo(value: unknown) {
-  if (!fields(value, ["action", "paused", "cursor", "jpeg"]) || typeof value.paused !== "boolean" ||
+  if (!fields(value, ["action", "paused", "cursor", "jpeg", "caller", "epoch", "field", "fieldRules"]) || typeof value.paused !== "boolean" ||
       !title(value.action) || typeof value.jpeg !== "string" || value.jpeg.length > 700000 ||
       (value.jpeg && (!value.jpeg.startsWith("/9j/") || !/^[a-zA-Z0-9+/]+=*$/.test(value.jpeg)))) return false;
+  if (value.epoch !== undefined || value.caller !== undefined || value.field !== undefined) {
+    if (!positive(value.epoch) || typeof value.caller !== "boolean" ||
+        (value.field !== undefined && (!value.caller || value.paused || !positive(value.field)))) return false;
+  }
+  const rules = value.fieldRules;
+  if (rules !== undefined && (value.field === undefined || !fields(rules, ["maxLength", "numeric"]) ||
+      typeof rules.numeric !== "boolean" || typeof rules.maxLength !== "number" ||
+      !Number.isInteger(rules.maxLength) || rules.maxLength < 0 || rules.maxLength > 256)) return false;
   const p = value.cursor;
   return p === undefined || (fields(p, ["x", "y", "click"]) && Number.isSafeInteger(p.click) &&
     typeof p.x === "number" && p.x >= 0 && p.x <= 960 && typeof p.y === "number" && p.y >= 0 && p.y <= 600);

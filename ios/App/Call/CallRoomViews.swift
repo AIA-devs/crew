@@ -1,5 +1,6 @@
 import CrewKit
 import SwiftUI
+import UIKit
 
 enum RoomStyle {
     static let ink: Color = Color.white.opacity(0.92)
@@ -55,7 +56,6 @@ struct RoomGroupHeading: View {
 
 struct RoomFace: View {
     let tile: RoomTile
-    @Environment(CrewModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var ping: Bool = false
 
@@ -114,18 +114,48 @@ struct RoomFace: View {
         }
     }
 
-    @ViewBuilder
     private var person: some View {
-        if tile.local, let agentId = tile.agentId {
-            AgentAvatar(agentId: agentId, name: tile.name, size: RoomStyle.face, dot: tile.dot, ring: RoomStyle.ground)
-        } else if let look = tile.look, let url = model.artURL(look), let art = LookArt.shared.image(url) {
-            Image(uiImage: art)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-        } else {
-            InitialsFace(text: Initials.of(tile.name), size: RoomStyle.face)
+        CallAvatar(agentId: tile.local ? tile.agentId : nil, name: tile.name, look: tile.look,
+                   size: RoomStyle.face, dot: tile.dot)
+    }
+}
+
+struct CallAvatar: View {
+    let agentId: String?
+    let name: String
+    let look: Look?
+    let size: CGFloat
+    var dot: StatusDot? = nil
+    @Environment(CrewModel.self) private var model
+
+    private var art: UIImage? {
+        let line = model.calls.line
+        if let look, let catalog = line.state.newAgent?.looks,
+           let url = ArtEndpoint.avatar(socket: line.socket, catalog: catalog, look: look),
+           let image = LookArt.shared.image(url) { return image }
+        return AgentArt.avatar(agentId)
+    }
+
+    var body: some View {
+        Group {
+            if let art {
+                Image(uiImage: art)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+            } else {
+                InitialsFace(text: Initials.of(name), size: size)
+            }
         }
+        .frame(width: size, height: size)
+        .overlay {
+            if let dot {
+                let center = AgentAvatar.dotCenter(for: size)
+                StatusDotView(dot: dot, size: AgentAvatar.dotSize(for: size), ring: AgentAvatar.ringWidth(for: size), ringColor: RoomStyle.ground)
+                    .position(x: center, y: center)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

@@ -6,6 +6,7 @@ struct PresentationDrawing: View {
     let renderer: URL
     let drawing: LiveDrawing
     let frozen: Bool
+    let onSelect: (JSONValue) -> Void
     @State private var failed = false
 
     var body: some View {
@@ -13,11 +14,11 @@ struct PresentationDrawing: View {
             Button("Retry drawing") { failed = false }
                 .buttonStyle(.bordered)
         } else {
-            DrawingWebView(renderer: renderer, drawing: drawing, frozen: frozen) {
+            DrawingWebView(renderer: renderer, drawing: drawing, frozen: frozen, onSelect: onSelect) {
                 failed = true
             }
             .id(renderer)
-            .allowsHitTesting(false)
+            .allowsHitTesting(!frozen)
         }
     }
 }
@@ -26,6 +27,7 @@ private struct DrawingWebView: UIViewRepresentable {
     let renderer: URL
     let drawing: LiveDrawing
     let frozen: Bool
+    let onSelect: (JSONValue) -> Void
     let onFailure: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(renderer, onFailure: onFailure) }
@@ -34,13 +36,14 @@ private struct DrawingWebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.userContentController.add(context.coordinator, name: "crewDrawing")
         let view = WKWebView(frame: .zero, configuration: config)
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.backgroundColor = .clear
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.scrollView.isScrollEnabled = false
-        view.isUserInteractionEnabled = false
+        view.isUserInteractionEnabled = !frozen
         view.allowsLinkPreview = false
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
@@ -49,17 +52,22 @@ private struct DrawingWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
-        context.coordinator.show(drawing, frozen: frozen, view: view)
+        view.isUserInteractionEnabled = !frozen
+        context.coordinator.show(drawing, frozen: frozen, view: view, onSelect: onSelect)
     }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "crewDrawing")
+        coordinator.webView = nil
         view.navigationDelegate = nil
         view.uiDelegate = nil
         view.stopLoading()
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        weak var webView: WKWebView?
+        private var onSelect: ((JSONValue) -> Void)?
         private let renderer: URL
         private let onFailure: () -> Void
         private var loaded = false
@@ -79,6 +87,7 @@ private struct DrawingWebView: UIViewRepresentable {
         }
 
         func load(_ view: WKWebView) {
+            webView = view
             loaded = false
             sent = nil
             attempts += 1
@@ -89,24 +98,41 @@ private struct DrawingWebView: UIViewRepresentable {
             }
         }
 
-        func show(_ drawing: LiveDrawing, frozen: Bool, view: WKWebView) {
+        func show(_ drawing: LiveDrawing, frozen: Bool, view: WKWebView, onSelect: @escaping (JSONValue) -> Void) {
             latest = drawing
             self.frozen = frozen
+            self.onSelect = onSelect
             push(view)
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard loaded, !frozen, !sentFrozen, let webView, webView.window != nil,
+                  message.name == "crewDrawing", message.webView === webView, message.frameInfo.isMainFrame,
+                  webView.url == renderer, message.frameInfo.request.url == renderer,
+                  let body = message.body as? [String: Any], body.count == 5,
+                  JSONSerialization.isValidJSONObject(body), let data = try? JSONSerialization.data(withJSONObject: body),
+                  let value = try? JSONDecoder().decode(JSONValue.self, from: data),
+                  let sent, value["rev"]?.intValue == sent else { return }
+            onSelect?(value)
         }
 
         private func push(_ view: WKWebView) {
             guard loaded, let latest, sent != latest.rev || sentFrozen != frozen else { return }
             let messages: [[String: Any]]
             do {
+                let selection: Any
+                if !frozen, let picked = latest.selection { selection = try object(picked) }
+                else { selection = NSNull() }
                 if let sent, !frozen, !sentFrozen, let ops = latest.operations(after: sent) {
-                    messages = try ops.map { op -> [String: Any] in
-                        ["crewSheet": 1, "type": "op", "op": try object(op)]
+                    messages = try ops.enumerated().map { index, op -> [String: Any] in
+                        ["crewSheet": 1, "type": "op", "rev": sent + index + 1, "op": try object(op),
+                         "selection": selection]
                     }
                 } else {
                     let animate = sent == nil && !frozen && latest.animate && attempts == 1
                     messages = [["crewSheet": 1, "type": "init", "animate": animate, "frozen": frozen,
-                                 "sheet": try object(latest.sheet), "theme": Self.theme]]
+                                 "rev": latest.rev, "sheet": try object(latest.sheet), "theme": Self.theme,
+                                 "selection": selection]]
                 }
             } catch {
                 onFailure()
@@ -119,7 +145,7 @@ private struct DrawingWebView: UIViewRepresentable {
                 "for (const message of messages) window.crewSheet.receive(message); return true",
                 arguments: ["messages": messages], in: nil, in: .page
             ) { [weak self, weak view] result in
-                guard let self, let view, attempt == self.attempts, case .failure = result else { return }
+                guard let self, let view, self.webView === view, attempt == self.attempts, case .failure = result else { return }
                 self.retry(view)
             }
         }

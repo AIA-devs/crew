@@ -8,7 +8,7 @@ import { applyConnectors } from "./connectors.ts";
 import { type ContextDecision, type ContextInput, decideContext, sizeLimit } from "./context.ts";
 import { errorText, UserError } from "./errors.ts";
 import { isAttachmentList, nativeImages } from "./files.ts";
-import { type Fallback, moveLine, ownProfileNote, type Role } from "./fallback.ts";
+import { type Fallback, moveLine, ownProfileNote, type Role, supportsModel } from "./fallback.ts";
 import { HANDLE_LINE, lastRan, ownWords, recordLine, sessionFile, type Stopped, stoppedHeading, stoppedTurn, unanswered } from "./handover.ts";
 import { limitHit } from "./limits.ts";
 import { loginLost, type Logins, loginResumeText } from "./logins.ts";
@@ -21,15 +21,19 @@ import { ARCHIVE_FILE, MEMORY_BUDGET, MEMORY_FILE, RECENT_BUDGET, RECENT_FILE } 
 import { MEMORY_HEAD, rulesChange, type RulesChange, rulesInBootstrap } from "./rules.ts";
 import type { SleepState } from "./sleep.ts";
 import type { AgendaRow, AgentRow, Message, OutboxRow, SteerBody, SteerRow, Store } from "./store.ts";
+import { isCodexModelId, type CodexModel } from "./t3/codex.ts";
 import { t3Host } from "./t3/host.ts";
-import type { ModelSelection, SteerFate, T3, T3Compaction, T3ContextTokens, T3Run } from "./t3/types.ts";
-import { COMPACT_TEXT, currentRun, isTerminal, openItem, steerPlan, T3ReadError, threadGone, waitsOnPrompt } from "./t3/types.ts";
+import type { ModelSelection, SteerFate, T3, T3Compaction, T3ContextTokens, T3Instance, T3Run } from "./t3/types.ts";
+import { COMPACT_TEXT, currentRun, isTerminal, MODEL_NOT_SENT, openItem, steerPlan, T3ReadError, threadGone, waitsOnPrompt } from "./t3/types.ts";
 import { taskSection } from "./taskState.ts";
 import { TEXT } from "./texts.ts";
 import { heldIds, transcriptPath } from "./transcripts.ts";
 import { pickVoice, type Voice } from "./voice/voices.ts";
 
 export { ANDREI_QUIET_MS } from "./context.ts";
+
+export type ModelCatalog = ReadonlyMap<string, CodexModel[]>;
+type SavedCodexModel = CodexModel & { instanceId: string };
 
 export const MODEL_SLUGS: Record<string, string> = { opus: "claude-opus-5-6", fable: "claude-fable-5-2" };
 export const DEFAULT_MODEL = MODEL_SLUGS.opus;
@@ -275,6 +279,7 @@ export type AgentsDeps = {
   callQuiet?(agentId: string): string | null;
   releasing?(threadId: string): boolean;
   onChange(agentId: string): void;
+  onSettingsChange?(): void;
   subLines?(agentId: string): string[];
   scheduleLines?(agentId: string): string[];
   peerLines?(agentId: string): { agents: string[]; conversations: string[] };
@@ -283,7 +288,7 @@ export type AgentsDeps = {
   sleep?(): SleepState;
   voices?: Voice[];
   random?: () => number;
-  limits?: { held(threadId: string): boolean; paused(threadId: string): boolean; get?(threadId: string): { login?: string | null; resumedAt: string | null } | null };
+  limits?: { held(threadId: string): boolean; paused(threadId: string): boolean; get?(threadId: string): { login?: string | null; provider?: string | null; resumedAt: string | null } | null; clear?(threadId: string, reason: string): unknown };
   logins?: Pick<Logins, "holds" | "watching">;
   loginWait?(agentId: string, instanceId: string): void;
   fallback?: Fallback;
@@ -300,6 +305,7 @@ export class Agents {
   private readonly deps: AgentsDeps;
   private current: AgentConfig[];
   private readonly byId: Map<string, AgentConfig>;
+  private readonly knownDrivers = new Map<string, string>();
   private readonly retryAt = new Map<string, number>();
   private readonly failures = new Map<string, number>();
   private readonly inflight = new Map<string, number>();
@@ -446,6 +452,7 @@ export class Agents {
     if (!agent) return null;
     this.current = this.current.filter((item) => item.id !== agentId);
     this.byId.delete(agentId);
+    this.deps.banner(`model:${agentId}`, "error", null);
     const warm = this.warmed.get(agentId);
     if (warm) this.deps.t3.dropWarmSend?.(warm);
     for (const map of [this.retryAt, this.failures, this.outboxRetryAt, this.sendFailures, this.gone, this.pendingStart, this.holdRun, this.lastTopic, this.warmed, this.cliMessages]) map.delete(agentId);
@@ -489,8 +496,9 @@ export class Agents {
   }
 
   ownChainLine(agentId: string, role: Role): string {
-    if (this.ownInstances(agentId, role).length < 2 || !this.deps.fallback) return "";
-    return ` · own chain ${this.deps.fallback.chainText(role, agentId, (role === "agent" && this.row(agentId).model) || DEFAULT_MODEL, (iso) => this.stamp(new Date(iso)))}`;
+    if (this.ownInstances(agentId, role).length < 2 || !this.deps.fallback || (role === "agent" && this.isCodex(agentId))) return "";
+    const model = role === "agent" ? this.row(agentId).model || DEFAULT_MODEL : null;
+    return ` · own chain ${this.deps.fallback.chainText(role, agentId, model, (iso) => this.stamp(new Date(iso)), this.projectInstances(agentId))}`;
   }
 
   provider(agentId: string): string {
@@ -1082,7 +1090,7 @@ export class Agents {
     }
     const attempts = Math.max(...unit.items.map((item) => item.attempts)) + 1;
     if (RETRYABLE.has(unit.source) && attempts < MAX_ATTEMPTS) {
-      if (attempts === 1 && ANDREI_INPUT.has(unit.source)) this.deps.chat.notice(agentId, TEXT.notDeliveredYet);
+      if (attempts === 1 && ANDREI_INPUT.has(unit.source)) this.deps.chat.notice(agentId, result.error === MODEL_NOT_SENT ? `${MODEL_NOT_SENT} Crew will retry.` : TEXT.notDeliveredYet);
       for (const item of unit.items) this.settle(item.id, { ok: true, runId: null, queued: true });
       return "retry";
     }
@@ -1151,6 +1159,17 @@ export class Agents {
     }
   }
 
+  async drawingSelection(agentId: string, threadId: string, callId: string, floorVersion: number, line: string): Promise<void> {
+    if (this.row(agentId).current_thread_id !== threadId || !this.deps.callActive(agentId, callId)) return;
+    const target = this.callSteerTarget(threadId);
+    if (!target) return;
+    const active = (item: Pick<OutboxRow, "call_id" | "source" | "payload"> | null) =>
+      item?.source === "andrei-call" && item.call_id === callId && item.payload.floorVersion === floorVersion;
+    if (!active(this.deps.store.send(target)) && !this.steeredNow(target).some(active)) return;
+    const text = "[Crew · drawing]\n" + line + "\n(Context only. Continue the current task. If the task is over reply (silent). Never speak or act on a tap alone.)";
+    await this.rawSteer(agentId, threadId, target, { items: [], text, source: "call-control", callId, payload: {} });
+  }
+
   private busyElsewhere(threadId: string, callId: string | null): boolean {
     try {
       const run = currentRun(this.deps.t3, threadId);
@@ -1203,6 +1222,10 @@ export class Agents {
   private async rawSteer(agentId: string, threadId: string, target: string, unit: Unit): Promise<SendResult | null> {
     this.beginSend(threadId);
     try {
+      if (!this.config(agentId).sourceThreadId) {
+        const selection = this.deps.t3.thread(threadId)?.selection;
+        if (selection) this.requireModel(agentId, selection.instanceId, selection.model, this.projectInstances(agentId, threadId));
+      }
       const { runId, into, messageId } = await this.deps.t3.steer!(threadId, unit.text);
       const host = into ?? target;
       if (runId) this.deps.store.addSend({ run_id: runId, agent_id: agentId, thread_id: threadId, source: unit.source, call_id: unit.callId, payload: { ...unit.payload, ...(into ? { steeredInto: into } : {}) } });
@@ -1218,10 +1241,113 @@ export class Agents {
     }
   }
 
-  instanceFor(agentId: string, model: string | null, current: string | null): string {
+  projectInstances(agentId: string, threadId = this.row(agentId).current_thread_id, root = this.config(agentId).projectRoot): T3Instance[] | null {
+    const { t3 } = this.deps;
+    try {
+      let projectId = (threadId && t3.thread(threadId)?.projectId) || t3.projectIdForRoot(root);
+      if (!projectId && !threadId) {
+        const previous = this.row(agentId).current_thread_id;
+        if (previous && t3.projectRootForThread?.(previous) === root) projectId = t3.thread(previous)?.projectId ?? null;
+      }
+      const list = t3.instances?.(projectId, true) ?? null;
+      for (const item of list ?? []) this.knownDrivers.set(item.id, item.driver);
+      return list;
+    } catch {
+      return null;
+    }
+  }
+
+  driverFor(agentId: string, id: string): string | null {
+    if (id === "codex" || id === "claudeAgent") return id;
+    const driver = this.projectInstances(agentId)?.find(item => item.id === id)?.driver ?? this.knownDrivers.get(id);
+    if (driver) return driver;
+    const saved = this.deps.store.setting(`codexModel:${agentId}`) as SavedCodexModel | null;
+    if (saved?.instanceId === id) return "codex";
+    const current = this.liveSelection(agentId);
+    return current?.instanceId === id && isCodexModelId(current.model) ? "codex" : null;
+  }
+
+  isCodex(agentId: string): boolean {
+    const thread = this.config(agentId).sourceThreadId ? this.row(agentId).current_thread_id : null;
+    const linked = thread ? this.liveSelection(agentId)?.instanceId ?? this.ranOn(thread) : null;
+    return this.driverFor(agentId, linked ?? this.provider(agentId)) === "codex";
+  }
+
+  private liveSelection(agentId: string): ModelSelection | null {
+    const threadId = this.row(agentId).current_thread_id;
+    try {
+      return threadId ? this.deps.t3.thread(threadId)?.selection ?? null : null;
+    } catch {
+      return null;
+    }
+  }
+
+  modelFor(agentId: string): string | null {
+    const saved = this.row(agentId).model;
+    if (saved) return saved;
+    if (!this.isCodex(agentId)) return DEFAULT_MODEL;
+    const current = this.liveSelection(agentId);
+    return current?.instanceId === this.provider(agentId) ? current.model : null;
+  }
+
+  private codexChoice(agentId: string, instanceId: string, model: string): CodexModel | null {
+    if (instanceId !== this.provider(agentId) || !isCodexModelId(model)) return null;
+    const saved = this.deps.store.setting(`codexModel:${agentId}`) as SavedCodexModel | null;
+    if (saved?.instanceId === instanceId && saved.slug === model) return saved;
+    const current = this.liveSelection(agentId);
+    const same = current?.instanceId === instanceId && current.model === model;
+    if (model === "gpt-6.3-astra" && (same || (!saved && this.row(agentId).model === model && instanceId === "codex"))) {
+      return { slug: model, efforts: [CHAT_EFFORT, CALL_EFFORT] };
+    }
+    if (!same) return null;
+    const effort = current.options?.find(option => option.id === "reasoningEffort")?.value;
+    return { slug: model, efforts: typeof effort === "string" ? [effort] : [] };
+  }
+
+  canUseModel(agentId: string, instance: T3Instance | undefined, model: string): boolean {
+    if (!instance || instance.enabled === false || instance.hiddenModels?.includes(model)) return false;
+    if (instance.driver === "codex") return this.codexChoice(agentId, instance.id, model) !== null;
+    return supportsModel(instance, model) && model.startsWith("claude-") && !this.isCodex(agentId);
+  }
+
+  private turnOptions(agentId: string, instanceId: string, model: string): { effort?: string; effortOption?: "reasoningEffort" } {
+    const effort = this.turnEffort(agentId);
+    if (!this.isCodex(agentId)) return { effort };
+    const choice = this.codexChoice(agentId, instanceId, model);
+    const options = choice?.efforts;
+    const selected = options?.includes(effort) ? effort : options?.length === 1 ? options[0] : undefined;
+    return { effortOption: "reasoningEffort", ...(selected ? { effort: selected } : {}) };
+  }
+
+  private turnSelection(agentId: string, instanceId: string, model: string): ModelSelection {
+    const { effort, effortOption } = this.turnOptions(agentId, instanceId, model);
+    return { instanceId, model, options: effort ? [{ id: effortOption ?? "effort", value: effort }] : [] };
+  }
+
+  eligibleInstances(agentId: string, role: Role): string[] {
+    const list = this.projectInstances(agentId);
+    const model = role === "agent" ? this.modelFor(agentId) : null;
+    const chain = this.deps.fallback?.chain(role, agentId) ?? this.ownInstances(agentId, role);
+    return chain.filter(id => {
+      const instance = list?.find(item => item.id === id);
+      return role === "sub" ? supportsModel(instance, null) : Boolean(model && this.canUseModel(agentId, instance, model));
+    });
+  }
+
+  private requireModel(agentId: string, instanceId: string, model: string, list: T3Instance[] | null): void {
+    const item = list?.find(instance => instance.id === instanceId);
+    if (this.canUseModel(agentId, item, model)) return;
+    if (!item && model === DEFAULT_MODEL && !this.isCodex(agentId) && !this.row(agentId).model && instanceId === this.provider(agentId) && !this.deps.fallback?.enabled("agent", agentId)) {
+      const global = this.deps.t3.instances?.(null, true);
+      if (!global?.some(other => other.id === instanceId)) return;
+    }
+    throw new UserError(MODEL_NOT_SENT, 409);
+  }
+
+  instanceFor(agentId: string, model: string | null, current: string | null, list = this.projectInstances(agentId)): string {
     const fallback = this.deps.fallback;
-    if (!fallback?.enabled("agent", agentId) || this.config(agentId).sourceThreadId) return this.provider(agentId);
-    return fallback.pick("agent", model, agentId) ?? (current !== null && fallback.inChain("agent", agentId, current) ? current : this.provider(agentId));
+    if (!fallback?.enabled("agent", agentId) || this.config(agentId).sourceThreadId || this.isCodex(agentId)) return this.provider(agentId);
+    return (list && fallback.pick("agent", model, agentId, list)) ?? (current !== null && fallback.inChain("agent", agentId, current) ? current : this.provider(agentId));
   }
 
   currentSelection(agentId: string): ModelSelection | null {
@@ -1244,9 +1370,12 @@ export class Agents {
 
   selectionFor(agentId: string, current: ModelSelection | null = this.currentSelection(agentId)): ModelSelection | null {
     if (this.config(agentId).sourceThreadId) return null;
-    const model = this.row(agentId).model || DEFAULT_MODEL;
-    const instanceId = this.instanceFor(agentId, model, current?.instanceId ?? null);
-    return { instanceId, model, options: [{ id: "effort", value: this.turnEffort(agentId) }] };
+    const model = this.modelFor(agentId);
+    if (!model) return null;
+    const list = this.projectInstances(agentId);
+    const instanceId = this.instanceFor(agentId, model, current?.instanceId ?? null, list);
+    if (!this.canUseModel(agentId, list?.find(item => item.id === instanceId), model)) return null;
+    return this.turnSelection(agentId, instanceId, model);
   }
 
   ranOn(threadId: string): string | null {
@@ -1267,17 +1396,20 @@ export class Agents {
     const row = this.row(agentId);
     const agent = this.config(agentId);
     const threadId = row.current_thread_id;
-    if (!fallback?.enabled("agent", agentId) || !threadId || row.stale !== 0 || agent.sourceThreadId) return null;
+    if (!fallback?.enabled("agent", agentId) || !threadId || row.stale !== 0 || agent.sourceThreadId || this.isCodex(agentId)) return null;
     const t3 = this.deps.t3;
     const ran = t3.ranInstances?.(threadId) ?? [];
     const from = ran.at(-1) ?? t3.thread(threadId)?.selection?.instanceId ?? null;
     if (from === null) return null;
     const model = row.model || DEFAULT_MODEL;
-    const to = this.instanceFor(agentId, model, from);
+    const list = this.projectInstances(agentId, threadId);
+    if (!list) return null;
+    const to = this.instanceFor(agentId, model, from, list);
     const split = ran.length > 1 && agent.boundThreadId !== threadId;
-    if ((from === to && !split) || !fallback.room(to, model).ok) return null;
+    if ((from === to && !split) || !fallback.room(to, model, list).ok) return null;
     if (split) return { from, to, now: true, back: false, reason: `the thread changed subscription and lost its context, now on ${to}` };
-    if (!fallback.room(from, model).ok) return { from, to, now: true, back: false, reason: `moved from ${from} to ${to}: usage limit` };
+    const room = fallback.room(from, model, list);
+    if (!room.ok) return { from, to, now: true, back: false, reason: `moved from ${from} to ${to}: ${room.why === "missing" ? "model unavailable" : "usage limit"}` };
     if (!this.isBack(agentId, from, to) || t3.backgroundTasks(threadId) > 0) return null;
     const expires = t3.cacheExpiresAt(threadId);
     const cold = expires === null || this.deps.clock().getTime() >= Date.parse(expires);
@@ -1287,14 +1419,20 @@ export class Agents {
 
   private sendSelection(agentId: string, threadId: string): ModelSelection | null {
     if (this.config(agentId).sourceThreadId) return null;
-    const model = this.row(agentId).model || DEFAULT_MODEL;
+    const model = this.modelFor(agentId);
+    if (!model) throw new UserError(MODEL_NOT_SENT, 409);
     let instanceId: string;
+    let selected: string | undefined;
     try {
-      instanceId = this.deps.t3.ranOn?.(threadId) ?? this.deps.t3.thread(threadId)?.selection?.instanceId ?? this.provider(agentId);
+      selected = this.deps.t3.thread(threadId)?.selection?.instanceId;
+      instanceId = this.deps.t3.ranOn?.(threadId) ?? selected ?? this.provider(agentId);
     } catch {
-      return null;
+      throw new UserError(MODEL_NOT_SENT, 409);
     }
-    return { instanceId, model, options: [{ id: "effort", value: this.turnEffort(agentId) }] };
+    const list = this.projectInstances(agentId, threadId);
+    this.requireModel(agentId, instanceId, model, list);
+    if (selected && selected !== instanceId) this.requireModel(agentId, selected, model, list);
+    return this.turnSelection(agentId, instanceId, model);
   }
 
   recordPath(threadId: string, instanceId: string): string | null {
@@ -1310,9 +1448,9 @@ export class Agents {
   private movedLine(agentId: string, previous: string, instance: string, model: string, again: Left | null, rulesChanged: boolean): string | null {
     const fallback = this.deps.fallback;
     const from = this.ranOn(previous);
-    if (!fallback || !from || from === instance) return null;
-    const room = fallback.room(from, model);
-    const why = !room.ok ? "limit" : this.isBack(agentId, from, instance) && this.movedAway(agentId, from) ? "back" : "chosen";
+    if (!fallback || !from || from === instance || this.isCodex(agentId)) return null;
+    const room = fallback.room(from, model, this.projectInstances(agentId));
+    const why = !room.ok && room.why !== "missing" ? "limit" : this.isBack(agentId, from, instance) && this.movedAway(agentId, from) ? "back" : "chosen";
     const to = fallback.account(instance);
     const line = moveLine({ why, what: "your work", from: fallback.account(from), to, toLabel: fallback.label(instance), until: room.ok ? null : room.until, stamp: (iso) => this.stamp(new Date(iso)) });
     const record = recordLine(this.recordPath(previous, from));
@@ -1389,12 +1527,14 @@ export class Agents {
     return ownWords(at < 0 ? whole : whole.slice(at + HANDLE_LINE.length + 2));
   }
 
-  loginResumeText(threadId: string, from: number): string {
-    const waiting = unanswered(this.deps.t3, threadId, from, (runId) => (OWN_SOURCES.has(this.deps.store.send(runId)?.source ?? "") ? "" : this.givenTo(runId)));
+  loginResumeText(threadId: string, from: number, provider?: string | null): string {
+    const waiting = unanswered(this.deps.t3, threadId, from, (runId) => (OWN_SOURCES.has(this.deps.store.send(runId)?.source ?? "") ? "" : this.givenTo(runId)), provider);
     return loginResumeText("agent", waiting);
   }
 
   nextInstance(agentId: string): string {
+    if (this.config(agentId).sourceThreadId) return this.liveSelection(agentId)?.instanceId ?? this.provider(agentId);
+    if (this.isCodex(agentId)) return this.provider(agentId);
     const row = this.row(agentId);
     const model = row.model || DEFAULT_MODEL;
     const threadId = row.current_thread_id;
@@ -1409,16 +1549,26 @@ export class Agents {
   }
 
   loginHeld(agentId: string, threadId: string | null = null): boolean {
-    return this.deps.logins?.watching() === true && this.deps.logins.holds(this.nextInstance(agentId), threadId);
+    return this.deps.logins?.watching() === true && !this.isCodex(agentId) && this.deps.logins.holds(this.nextInstance(agentId), threadId);
+  }
+
+  linkedProviderChanged(agentId: string, threadId: string, provider?: string | null): boolean {
+    if (!this.config(agentId).sourceThreadId) return false;
+    const selected = this.deps.t3.thread(threadId)?.selection?.instanceId;
+    return !provider || !selected || selected !== provider;
   }
 
   private waitsForLogin(agentId: string, items: OutboxRow[]): boolean {
+    const threadId = this.row(agentId).current_thread_id;
+    const pause = threadId === null ? null : (this.deps.limits?.get?.(threadId) ?? null);
+    if (threadId && pause && this.linkedProviderChanged(agentId, threadId, pause.provider)) {
+      this.deps.limits?.clear?.(threadId, "linked provider changed");
+      return this.loginHeld(agentId);
+    }
     if (this.loginHeld(agentId)) {
       if (items.some((item) => ANDREI_INPUT.has(item.source))) this.deps.loginWait?.(agentId, this.nextInstance(agentId));
       return true;
     }
-    const threadId = this.row(agentId).current_thread_id;
-    const pause = threadId === null ? null : (this.deps.limits?.get?.(threadId) ?? null);
     return Boolean(pause?.login) && pause!.resumedAt === null;
   }
 
@@ -1447,13 +1597,15 @@ export class Agents {
       if (images.length > 0) this.deps.store.addEvent(result.attached === images.length ? "images-attached" : "images-path-only", agentId, { runId: result.runId, images: images.length, attached: result.attached ?? 0, ...(result.attachError ? { error: result.attachError } : {}) });
       this.sendFailures.delete(agentId);
       this.deps.banner("t3cli", "info", null);
+      this.deps.banner(`model:${agentId}`, "error", null);
       this.deps.onChange(agentId);
       return { ok: true, runId: result.runId, queued: false };
     } catch (error) {
       const message = errorText(error);
       this.syncWarm(agentId);
       this.deps.store.addEvent("send-failed", agentId, { source, threadId, error: message });
-      this.deps.banner("t3cli", "error", TEXT.t3NotAccepting);
+      if (message === MODEL_NOT_SENT) this.deps.banner(`model:${agentId}`, "error", `${this.displayName(agentId)} · ${message}`);
+      else this.deps.banner("t3cli", "error", TEXT.t3NotAccepting);
       return { ok: false, error: message };
     } finally {
       this.endSend(threadId);
@@ -1536,7 +1688,7 @@ export class Agents {
       }
     }
     const fallback = this.deps.fallback;
-    const own = instance !== null && fallback ? fallback.account(instance) : null;
+    const own = instance !== null && fallback && this.driverFor(agentId, instance) === "claudeAgent" ? fallback.account(instance) : null;
     const profile = moved !== null ? [moved] : own?.own ? [CREW_MESSAGES.ownProfile(fallback!.label(instance!))] : [];
     return [
       ...(header ?? [again ? `[Crew · back in your context · ${this.stamp()}]` : `[Crew · new context · ${this.stamp()}]`, ...archive, ...profile]),
@@ -1640,12 +1792,15 @@ export class Agents {
       const now = this.deps.clock();
       if (old) this.deps.keeper?.()?.dropped(agentId, old, this.droppedUpTo(agentId, unit));
       const { title, retry } = this.startTitle(agent, now);
-      const model = before.model || DEFAULT_MODEL;
       let started = this.returnReached(agentId) ?? (retry ? this.adoptable(agent, title, retry.at) : null);
       const adopted = started !== null;
+      if (!started) await this.deps.serversReady?.().catch(() => {});
+      const model = this.modelFor(agentId);
+      if (!model) throw new UserError(MODEL_NOT_SENT, 409);
       const rules = this.rulesVersion(agent);
       const rulesText = this.renderRules(agent).trim();
-      const instance = this.instanceFor(agentId, model, null);
+      const list = this.projectInstances(agentId, null);
+      const instance = this.instanceFor(agentId, model, null, list);
       const ranBefore = old ? this.ranOn(old) : null;
       const stopped = old && !this.gone.has(agentId) ? this.stoppedIn(old, unit) : null;
       const leaving = old !== null && this.leaves(old, move);
@@ -1658,10 +1813,10 @@ export class Agents {
       };
       if (again) started = await this.sendBack(agentId, again, opening({ again, rules: this.rulesUpdate(agentId, again.threadId)?.change ?? null }));
       if (!started) {
+        this.requireModel(agentId, instance, model, list);
         if (!retry) this.pendingStart.set(agentId, { title, at: now.getTime() });
-        await this.deps.serversReady?.().catch(() => {});
         const message = opening({ leaving });
-        const begun = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model, provider: instance, effort: this.turnEffort(agentId) });
+        const begun = await this.deps.t3.startThread({ projectRoot: agent.projectRoot, message, title, model, provider: instance, ...this.turnOptions(agentId, instance, model) });
         if (begun.selectionError) store.addEvent("agent-effort-failed", agentId, { threadId: begun.threadId, error: begun.selectionError });
         started = begun;
       }
@@ -1690,6 +1845,7 @@ export class Agents {
       this.sendFailures.delete(agentId);
       this.outboxRetryAt.delete(agentId);
       this.deps.banner(`refresh:${agentId}`, "error", null);
+      this.deps.banner(`model:${agentId}`, "error", null);
       store.addEvent("refresh", agentId, { reason, from: old, to: fresh.threadId, runId: fresh.runId, adopted, returned, source: unit.source });
       if (ranBefore && ranBefore !== instance) store.addEvent("agent-moved", agentId, { from: ranBefore, to: instance, back: this.isBack(agentId, ranBefore, instance), until: this.deps.fallback?.until(ranBefore, model) ?? null, left: leaving ? old : null, returned });
       if (!returned && (old || !unit.items.some((item) => item.source === "created"))) this.deps.chat.notice(agentId, REFRESH_NOTICE);
@@ -1701,8 +1857,8 @@ export class Agents {
       this.failures.set(agentId, count);
       this.retryAt.set(agentId, this.deps.clock().getTime() + REFRESH_RETRY_MS);
       store.addEvent("refresh-failed", agentId, { reason, error: message, attempt: count });
-      this.deps.banner(`refresh:${agentId}`, "error", TEXT.refreshFailedBanner(this.displayName(agentId)));
-      if (count === 1) this.deps.chat.notice(agentId, TEXT.refreshFailed);
+      this.deps.banner(`refresh:${agentId}`, "error", message === MODEL_NOT_SENT ? `${this.displayName(agentId)} · ${message}` : TEXT.refreshFailedBanner(this.displayName(agentId)));
+      if (count === 1) this.deps.chat.notice(agentId, message === MODEL_NOT_SENT ? `${message} Crew will retry.` : TEXT.refreshFailed);
       for (const item of unit.items) this.settle(item.id, { ok: true, runId: null, queued: true });
       return false;
     } finally {
@@ -1843,12 +1999,26 @@ export class Agents {
 
   setVoice(agentId: string, voiceId: string): boolean {
     this.config(agentId);
-    if (!this.voices.some((voice) => voice.id === voiceId)) throw new UserError(`unknown voice ${voiceId}`);
+    if (!this.voices.some((voice) => voice.id === voiceId)) throw new UserError("unknown voice. Choose a voice from the current list.");
     if (this.voiceId(agentId) === voiceId) return false;
     this.saveVoice(agentId, voiceId);
     this.deps.store.addEvent("voice", agentId, { voiceId });
     this.deps.onChange(agentId);
+    this.deps.onSettingsChange?.();
     return true;
+  }
+
+  allowSelfChanges(agentId: string): boolean {
+    this.config(agentId);
+    return this.deps.store.setting(`allowSelfChanges:${agentId}`) === true;
+  }
+
+  setAllowSelfChanges(agentId: string, allowed: boolean): void {
+    if (typeof allowed !== "boolean") throw new UserError("Choose whether the bird can change its own model and voice.");
+    if (this.allowSelfChanges(agentId) === allowed) return;
+    this.deps.store.setSetting(`allowSelfChanges:${agentId}`, allowed);
+    this.deps.store.addEvent("self-changes", agentId, { allowed });
+    this.deps.onSettingsChange?.();
   }
 
   setProfile(agentId: string, alias: string | null, persona: string | null): "changed" | "same" | "too-long" {
@@ -1910,13 +2080,55 @@ export class Agents {
     return outcome;
   }
 
-  setModel(agentId: string, model: string): string {
+  modelChoices(agentId: string, catalog?: ModelCatalog): string[] {
+    const agent = this.config(agentId);
+    if (agent.sourceThreadId) return [];
+    const row = this.row(agentId);
+    const { t3 } = this.deps;
+    try {
+      const id = row.stale || this.gone.has(agentId) ? null : row.current_thread_id;
+      const thread = id ? t3.thread(id) : null;
+      if (id && threadGone(thread)) return [];
+      const selected = thread?.selection?.instanceId;
+      const ran = id ? t3.ranOn?.(id) : null;
+      if (id && !selected && !ran) return [];
+      const instances = this.projectInstances(agentId, id);
+      if (!instances) return [];
+      if (this.isCodex(agentId)) {
+        const provider = this.provider(agentId);
+        if ((selected && selected !== provider) || (ran && ran !== provider)) return [];
+        const instance = instances.find(item => item.id === provider);
+        if (instance?.driver !== "codex" || instance.enabled === false) return [];
+        return (catalog?.get(provider) ?? []).map(item => item.slug).filter(slug => !instance.hiddenModels?.includes(slug));
+      }
+      return Object.values(MODEL_SLUGS).filter((model) => {
+        const supports = (instance: string) => supportsModel(instances.find(item => item.id === instance), model);
+        return (!selected || supports(selected)) && (!ran || supports(ran)) && supports(this.instanceFor(agentId, model, null, instances));
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  setModel(agentId: string, model: string, catalog?: ModelCatalog): string {
     if (this.config(agentId).sourceThreadId) throw new UserError("Choose the model for this voice chat in its T3 Code copy.", 409);
-    const slug = MODEL_SLUGS[model] ?? (Object.values(MODEL_SLUGS).includes(model) ? model : null);
-    if (!slug) throw new UserError(`unknown model ${model} (use opus or fable)`);
-    this.deps.store.updateAgent(agentId, { model: slug });
+    const codex = this.isCodex(agentId);
+    const slug = !codex && Object.hasOwn(MODEL_SLUGS, model) ? MODEL_SLUGS[model] : model;
+    if (!codex && !Object.values(MODEL_SLUGS).includes(slug)) throw new UserError("Unknown model. Choose Opus or Fable.");
+    if (!this.modelChoices(agentId, catalog).includes(slug)) throw new UserError("Crew could not verify this model for the current provider.", 409);
+    const instanceId = this.provider(agentId);
+    const choice = codex ? catalog?.get(instanceId)?.find(item => item.slug === slug) : null;
+    if (!choice && this.row(agentId).model === slug) return slug;
+    const { store } = this.deps;
+    const save = () => {
+      if (choice) store.setSetting(`codexModel:${agentId}`, { instanceId, ...choice });
+      store.updateAgent(agentId, { model: slug });
+    };
+    if (choice) store.tx(save);
+    else save();
     this.deps.store.addEvent("model", agentId, { model: slug });
     this.deps.onChange(agentId);
+    this.deps.onSettingsChange?.();
     return slug;
   }
 
@@ -2022,10 +2234,14 @@ export class Agents {
     }
   }
 
-  resumeStopped(agentId: string, threadId: string, text: string): Promise<SendResult> {
+  resumeStopped(agentId: string, threadId: string, text: string, provider?: string | null): Promise<SendResult> {
     return this.chain(`agent:${agentId}`, async () => {
       const row = this.row(agentId);
       if (row.current_thread_id !== threadId || row.stale !== 0 || this.gone.has(agentId)) return { ok: false, error: "context changed" };
+      if (this.linkedProviderChanged(agentId, threadId, provider)) {
+        this.deps.limits?.clear?.(threadId, "linked provider changed");
+        return { ok: false, error: "linked provider changed" };
+      }
       return this.rawSend(agentId, threadId, stampHeader(text, this.stamp()), "resume", null, { text });
     });
   }

@@ -9,6 +9,7 @@ Everything Andrei does in Crew today, on the phone, also when the app is closed:
 - Agent list with status and counters; chats with text, Markdown, voice messages, call rows, notices.
 - Question cards: Yes, options, free text, voice answer; answering from the notification without opening the app.
 - Calls: outgoing; incoming when the app is closed or the phone is locked; hands-free with the screen off (on the street, phone in the pocket, AirPods).
+- Open Meetings above the server picker and select 2–12 birds. The first one hosts the call. Minimise to browse chats, Tasks or another server. The call bar stays above navigation and reopens the same meeting. Recent meetings offer Call again and Edit.
 - During a meeting, tap a bird or ask for it by name. The microphone and timer stay on as the speaker changes. People shows the order of raised hands and the contacts for each project and server. Open the last presentation from its thumbnail or expand the live one without changing speakers (ARCHITECTURE.md sections 31 and 32). Calls on servers without a meeting floor keep the call controls described in section 30.
 - Notifications for agent messages, cards and calls; badge with the attention count.
 - Reply to a message (the feature coming to the web), sub-agents panel, voices.

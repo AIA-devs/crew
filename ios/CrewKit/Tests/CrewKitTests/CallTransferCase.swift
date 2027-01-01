@@ -111,7 +111,7 @@ class CallTransferCase: XCTestCase {
 
     func start(_ effects: [CallEffect], file: StaticString = #filePath, line: UInt = #line) -> String {
         let frames = calls(effects)
-        guard frames.count == 1, case .callStart(let agentId, let clientId, let given) = frames[0] else {
+        guard frames.count == 1, case .callStart(let agentId, let clientId, let given, _) = frames[0] else {
             XCTFail("expected one call.start, got \(frames)", file: file, line: line)
             return ""
         }

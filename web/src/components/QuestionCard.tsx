@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { browsingOnly } from "../environments.ts";
 import { calls } from "../callSession.ts";
 import type { Outgoing } from "../client.ts";
 import { Markdown } from "../markdown.tsx";
@@ -209,7 +210,7 @@ export function QuestionCard({
                   {o}
                 </button>
               ))}
-              <button type="button" className={cls("btn-option chip", "chip-voice")} onClick={startRec} disabled={locked || !!session}>
+              <button type="button" className={cls("btn-option chip", "chip-voice")} onClick={startRec} disabled={locked || !!session || browsingOnly}>
                 <MicIcon size={15} />
                 Voice
               </button>
@@ -239,7 +240,7 @@ export function QuestionCard({
               >
                 <input ref={input} type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Reply in your own words" aria-label="Reply in your own words" disabled={locked} />
                 <span className="swap">
-                  <button type="button" className="round-btn mic-btn" onClick={startRec} disabled={locked || !!session} aria-label="Answer by voice" title="Answer by voice" tabIndex={hasText ? -1 : 0}>
+                  <button type="button" className="round-btn mic-btn" onClick={startRec} disabled={locked || !!session || browsingOnly} aria-label="Answer by voice" title="Answer by voice" tabIndex={hasText ? -1 : 0}>
                     <MicIcon size={18} />
                   </button>
                   <button type="submit" className="round-btn send-btn" disabled={locked || !hasText} aria-label="Send reply" title="Send reply" tabIndex={hasText ? 0 : -1}>

@@ -20,6 +20,7 @@ export type LimitPause = {
   quiet: boolean;
   told?: boolean;
   provider?: string | null;
+  driver?: "codex";
   account?: string | null;
   home?: string | null;
   moved?: string | null;
@@ -39,6 +40,7 @@ export const LIMIT_RESUME_TEXT = "[Crew] Claude's usage limit stopped your previ
 export const limitCallText = (when: string): string => `Лимит Claude закончился, продолжу после ${when}.`;
 export const LIMIT_MOVED_CALL_TEXT = "Лимит этой подписки Claude закончился, перехожу на другую. Повтори, пожалуйста.";
 export const LIMIT_RESUME_AGENT_TEXT = ["[Crew · usage limit reset]", "Claude's usage limit stopped your previous turn. It has reset now: continue where you left off."].join("\n");
+export const CODEX_RESUME_LINE = "The Codex usage limit stopped your previous turn. Continue where you left off.";
 
 export function isLimitText(text: string): boolean {
   const trimmed = text.trim();
@@ -86,7 +88,12 @@ export type LimitsDeps = {
   banner(text: string | null): void;
 };
 
-export type PauseInput = { agentId: string; threadId: string; kind: PauseKind; run: T3Run; hit: T3Limit; quiet?: boolean; provider?: string | null; account?: LimitAccount | null; moved?: string | null };
+export type PauseInput = { agentId: string; threadId: string; kind: PauseKind; run: T3Run; hit: T3Limit; quiet?: boolean; provider?: string | null; driver?: "codex"; account?: LimitAccount | null; moved?: string | null };
+
+function sameAccount(a: LimitPause, b: LimitPause): boolean {
+  if (a.driver === "codex" || b.driver === "codex") return a.driver === b.driver && a.provider === b.provider;
+  return (a.home ?? null) === (b.home ?? null);
+}
 
 function isPause(value: unknown): value is LimitPause {
   const p = value as LimitPause;
@@ -153,11 +160,15 @@ export class Limits {
 
   pause(input: PauseInput): { pause: LimitPause; noticed: boolean; first: boolean } {
     const all = this.read();
-    const before = all[input.threadId] ?? null;
+    const previous = all[input.threadId];
+    const before = previous && !previous.login && previous.driver === input.driver &&
+      (previous.provider ?? null) === (input.provider ?? null) && (previous.home ?? null) === (input.account?.home ?? null)
+      ? previous : null;
     const now = this.deps.clock();
     const tries = before && before.resumedAt !== null ? before.tries + 1 : (before?.tries ?? 0);
     const account = input.account ?? null;
-    const resetAt = input.hit.resetAt ?? this.meterReset(account?.home ?? null);
+    const codex = input.driver === "codex";
+    const resetAt = input.hit.resetAt ?? (codex ? null : this.meterReset(account?.home ?? null));
     const resetMs = resetAt ? Date.parse(resetAt) : Number.NaN;
     const base = Number.isFinite(resetMs) ? resetMs + RESUME_AFTER_RESET_MS : now.getTime() + UNKNOWN_RESET_MS;
     const backoff = RESUME_BACKOFF_MS[Math.min(tries, RESUME_BACKOFF_MS.length - 1)]!;
@@ -177,24 +188,24 @@ export class Limits {
       resumedAt: null,
       quiet: input.quiet === true,
       ...(input.provider ? { provider: input.provider } : {}),
-      ...(account ? { account: account.name, home: account.home } : {}),
+      ...(codex ? { driver: input.driver, account: "Codex" } : account ? { account: account.name, home: account.home } : {}),
       ...(moved ? { moved } : {}),
     };
     const shown = this.shownAt(pause);
-    const others = Object.values(all).filter((p) => p.agentId === input.agentId && p.threadId !== input.threadId && p.resumedAt === null && !p.quiet && !p.moved && !p.login && (p.home ?? null) === (pause.home ?? null));
-    const known = before !== null && !before.quiet && !before.moved && !before.told && !before.login;
+    const others = Object.values(all).filter((p) => p.agentId === input.agentId && p.threadId !== input.threadId && p.resumedAt === null && !p.quiet && !p.moved && !p.login && sameAccount(p, pause));
+    const known = before !== null && !before.quiet && !before.moved && !before.told && !before.login && sameAccount(before, pause);
     const noticed = !pause.quiet && !moved && !known && !others.some((p) => Math.abs(Date.parse(this.shownAt(p)) - Date.parse(shown)) < 5 * 60_000);
     all[input.threadId] = pause;
     this.write(all);
     this.deps.store.addEvent("limit-paused", input.agentId, { threadId: input.threadId, kind: input.kind, runId: input.run.runId, resetAt: pause.resetAt, resumeAt, tries, quiet: pause.quiet, ...(pause.provider ? { provider: pause.provider } : {}), ...(moved ? { moved } : {}) });
-    if (noticed) this.deps.notice(input.agentId, TEXT.limitPaused(this.label(shown), pause.account));
+    if (noticed) this.deps.notice(input.agentId, codex ? TEXT.codexLimit(this.label(shown), pause.resetAt !== null) : TEXT.limitPaused(this.label(shown), pause.account));
     return { pause, noticed, first: before === null };
   }
 
   pauseLogin(input: { agentId: string; threadId: string; kind: PauseKind; run: T3Run; login: string; quiet?: boolean; provider?: string | null }): { pause: LimitPause; first: boolean } {
     const all = this.read();
     const before = all[input.threadId] ?? null;
-    const again = before?.login ? before : null;
+    const again = before?.login === input.login && (before.provider ?? null) === (input.provider ?? null) ? before : null;
     const now = this.deps.clock().toISOString();
     const tries = again ? again.tries + (again.resumedAt === null ? 0 : 1) : 0;
     const wait = tries === 0 ? 0 : RESUME_BACKOFF_MS[Math.min(tries, RESUME_BACKOFF_MS.length) - 1]!;
@@ -210,7 +221,7 @@ export class Limits {
       pausedAt: again?.pausedAt ?? now,
       tries,
       resumedAt: null,
-      quiet: input.quiet === true && (before === null || before.quiet),
+      quiet: input.quiet === true && (again === null || again.quiet),
       told: again?.told === true,
       login: input.login,
       from: again?.from ?? input.run.ordinal,
@@ -249,7 +260,7 @@ export class Limits {
     if (!pause) return null;
     delete all[threadId];
     const tell = passed && pause.resumedAt !== null && !pause.told && !pause.quiet && !pause.moved && !pause.login;
-    if (tell) for (const other of Object.values(all)) if (other.agentId === pause.agentId && other.resumedAt !== null && !other.login && (other.home ?? null) === (pause.home ?? null)) all[other.threadId] = { ...other, told: true };
+    if (tell) for (const other of Object.values(all)) if (other.agentId === pause.agentId && other.resumedAt !== null && !other.login && sameAccount(other, pause)) all[other.threadId] = { ...other, told: true };
     this.write(all);
     this.deps.store.addEvent("limit-cleared", pause.agentId, { threadId, kind: pause.kind, reason, resumed: pause.resumedAt !== null });
     if (tell) this.deps.notice(pause.agentId, pause.account ? TEXT.limitResumedOn(pause.account) : TEXT.limitResumed);
@@ -292,11 +303,13 @@ export class Limits {
       return;
     }
     const sorted = [...held].sort((a, b) => this.shownAt(a).localeCompare(this.shownAt(b)));
-    const firsts = sorted.filter((pause, index) => sorted.findIndex((other) => (other.home ?? null) === (pause.home ?? null)) === index);
+    const firsts = sorted.filter((pause, index) => sorted.findIndex((other) => sameAccount(other, pause)) === index);
     if (firsts.length > 1) {
       this.deps.banner(TEXT.limitBannerMany(firsts.map((pause) => `${this.label(this.shownAt(pause))} (${pause.account ?? "Claude"})`).join(", ")));
       return;
     }
-    this.deps.banner(TEXT.limitBanner(this.label(this.shownAt(sorted[0]!)), sorted[0]!.account));
+    const first = sorted[0]!;
+    const when = this.label(this.shownAt(first));
+    this.deps.banner(first.driver === "codex" ? TEXT.codexLimit(when, first.resetAt !== null) : TEXT.limitBanner(when, first.account));
   }
 }

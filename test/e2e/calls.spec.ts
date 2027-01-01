@@ -57,7 +57,7 @@ test("a ring that becomes missed closes the overlay and its notification", async
   await expect(page.locator(".bubble-agent").last()).toContainText("Missed call. Reason: Нужен профиль подписи");
 });
 
-test("the incoming card takes focus without blocking the page, the call screen makes the page inert, and focus comes back", async ({ page, request }) => {
+test("the call screen takes focus and makes only the covered workspace inert, then focus comes back", async ({ page, request }) => {
   await open(page, "#/rvn");
   const input = page.getByRole("textbox", { name: "Message RVN" });
   await input.click();
@@ -74,7 +74,8 @@ test("the incoming card takes focus without blocking the page, the call screen m
   await callButton.click();
   const dialog = page.getByRole("dialog", { name: "Call with RVN" });
   await expect(dialog.getByRole("button", { name: "End call" })).toBeFocused();
-  await expect(page.locator(".layout")).toHaveAttribute("inert", "");
+  await expect(page.locator(".layout")).not.toHaveAttribute("inert", "");
+  await expect(page.locator(".workspace-detail")).toHaveAttribute("inert", "");
   await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
   await expectFrame(request, { t: "call.end" });

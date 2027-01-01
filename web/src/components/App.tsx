@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { calls } from "../callSession.ts";
 import { client } from "../client.ts";
-import { useEnvironments } from "../environments.ts";
+import { browsingOnly, useEnvironments, type EnvironmentLink } from "../environments.ts";
+import { linkedGroup, rememberMeeting, type Bird } from "../meetingHistory.ts";
 import { chirp, closeNotification, notify } from "../notify.ts";
 import { setPrefs, usePref } from "../prefs.ts";
 import { announceCall, anyTabAttentive, isLeader, onCallOwner, setPresence, viewedElsewhere } from "../tabs.ts";
@@ -11,7 +12,8 @@ import type { InboxItem, Message, TodoItem } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { attentionOf, cls, plainText, secretSummary, splitBanner, t3Link, truncate } from "../util.ts";
 import { activityOf } from "./Activity.tsx";
-import { CallStage, IncomingCall, markCallOrigin } from "./CallStage.tsx";
+import { CallBar, CallStage, IncomingCall, markCallOrigin } from "./CallStage.tsx";
+import { ServerBrowser } from "./EnvSwitcher.tsx";
 import { FileViewer } from "./FileViewer.tsx";
 import { Lightbox } from "./Lightbox.tsx";
 import { ChatPane } from "./ChatPane.tsx";
@@ -19,6 +21,7 @@ import { InboxPane } from "./Inbox.tsx";
 import { AlertIcon, CloseIcon } from "./icons.tsx";
 import { useConfirmOpen } from "./AgentLook.tsx";
 import { closeMemory, MemoryDialog, useMemoryOpen } from "./Memory.tsx";
+import { Meetings } from "./Meetings.tsx";
 import { closeNewAgent, NewAgentDialog, useNewAgentOpen } from "./NewAgent.tsx";
 import { PanelResizer } from "./PanelResizer.tsx";
 import { Sidebar } from "./Sidebar.tsx";
@@ -226,6 +229,11 @@ export function App() {
   const [declined, setDeclined] = useState<Set<string>>(() => new Set());
   const [scrollRequest, setScrollRequest] = useState(0);
   const [minimized, setMinimized] = useState(false);
+  const [meetings, setMeetings] = useState<Bird[] | null>(() => browsingOnly ? null : linkedGroup(location.hash));
+  const [peer, setPeer] = useState<EnvironmentLink | null>(null);
+  const [showOverlay, setShowOverlay] = useState(false);
+  const stageOpen = !!session && !minimized;
+  const browsingPeer = !!peer && !stageOpen;
   const [composerFocus, setComposerFocus] = useState(0);
   const [agendaRequest, setAgendaRequest] = useState(0);
   const bump = () => setScrollRequest((n) => n + 1);
@@ -263,6 +271,7 @@ export function App() {
   const followedAgent = useRef<string | null>(null);
   useEffect(() => {
     setMinimized(false);
+    setShowOverlay(false);
     followedAgent.current = session?.agentId ?? null;
     if (session) closeMemory();
     if (session && session.agentId !== selectedRef.current) select(session.agentId);
@@ -275,19 +284,20 @@ export function App() {
     if (selectedRef.current === was || !minimized) select(sessionAgentId);
   }, [sessionAgentId]);
 
-  const viewRef = useRef({ id: selectedId, view, attention });
-  viewRef.current = { id: selectedId, view, attention };
+  const viewedId = browsingPeer || stageOpen ? null : selectedId;
+  const viewRef = useRef({ id: viewedId, view, attention });
+  viewRef.current = { id: viewedId, view, attention };
 
   useEffect(() => {
-    const viewed = view === "chat" || view === "both" ? selectedId : null;
+    const viewed = view === "chat" || view === "both" ? viewedId : null;
     setPresence({ attention, agentId: viewed });
     client.setPresence(shown && active, viewed, !shown ? "hidden" : active ? null : "idle");
-  }, [attention, shown, active, view, selectedId]);
+  }, [attention, shown, active, view, viewedId]);
 
   useEffect(() => {
-    if (!selected || selected.unread <= 0 || !attention || state.conn !== "open" || view === "list") return;
+    if (!selected || !viewedId || selected.unread <= 0 || !attention || state.conn !== "open" || view === "list") return;
     client.markRead(selected.id);
-  }, [selected?.id, selected?.unread, attention, state.conn, view]);
+  }, [viewedId, selected?.unread, attention, state.conn, view]);
 
   const ringing = useMemo(
     () =>
@@ -337,7 +347,7 @@ export function App() {
     });
     const offCall = client.on("call", (c, prev) => {
       if (prev?.status === "ringing" && c.status !== "ringing") closeNotification(`crew-call-${c.agentId}`);
-      if (c.status !== "ringing" || c.direction !== "out" || prev?.status === "ringing") return;
+      if (browsingOnly || c.status !== "ringing" || c.direction !== "out" || prev?.status === "ringing") return;
       if (anyTabAttentive() || !isLeader()) return;
       notify({
         title: `${nameOf(c.agentId)} is calling`,
@@ -367,12 +377,20 @@ export function App() {
   }, [select]);
 
   useEffect(() => {
-    if (session && !session.tap) announceCall(session.agentId, session.callId);
+    if (session?.callId && !session.tap) announceCall(session.agentId, session.callId);
   }, [session?.agentId, session?.callId, session?.tap]);
 
   const sessionAgent = session ? (state.agents.find((a) => a.id === session.agentId) ?? null) : null;
   const sessionCall = session?.callId ? (state.calls[session.callId] ?? null) : null;
-  const incoming = !session ? ringing[0] : undefined;
+  const hostName = sessionCall?.floor?.scopes?.find((s) => s.local && s.kind === "server")?.environment;
+  const home = environments.find((server) => hostName ? server.name === hostName : server.current);
+  const homeName = hostName ?? home?.name ?? "This server";
+  const floor = sessionCall?.floor;
+  const qualifySpeaker = browsingPeer || floor?.participants.some((p) => p.environment && p.name === floor.activeSpeaker.name);
+  useEffect(() => {
+    if (sessionCall?.floor) rememberMeeting(sessionCall, { name: homeName, url: home?.url ?? location.origin });
+  }, [sessionCall?.id, sessionCall?.floor?.revision, homeName, home?.url]);
+  const incoming = !session && !browsingOnly ? ringing[0] : undefined;
   const otherRingCall = session ? (ringing.find((c) => c.agentId !== session.agentId) ?? null) : null;
   const otherRing = otherRingCall ? { call: otherRingCall, agentName: state.agents.find((a) => a.id === otherRingCall.agentId)?.name ?? otherRingCall.agentId } : null;
   useEffect(() => {
@@ -381,13 +399,24 @@ export function App() {
   const liveCall = selected
     ? (Object.values(state.calls).find((c) => c.agentId === selected.id && (c.status === "active" || c.status === "ringing")) ?? null)
     : null;
-  const callAgentId = session?.agentId ?? null;
-  const stageOpen = !!session && !minimized;
-  const modal = stageOpen || (!!incoming && narrow);
+  const speaker = sessionCall?.floor?.activeSpeaker;
+  const callAgentId = speaker?.environment ? null : speaker?.agentId ?? session?.agentId ?? null;
+  const modal = narrow && (stageOpen || !!incoming);
+  const pickerOpen = !!meetings && !session && !incoming;
+  const blocked = modal || memoryOpen || newAgentOpen || confirmOpen || pickerOpen;
   const bannerParts = state.banner ? splitBanner(state.banner.text) : { call: [], other: [] };
+  const warning = modal && state.banner?.level === "error" ? state.banner.text : bannerParts.call.join(" ");
   const topBanner = state.banner && bannerParts.other.length ? { level: state.banner.level, text: bannerParts.other.join(" · ") } : null;
   const left = narrow ? "open" : prefLeft;
-  const right = narrow || inboxShown ? "hidden" : prefRight;
+  const right = narrow || inboxShown || (stageOpen && !docked && !showOverlay) ? "hidden" : prefRight;
+  const closeRight = () => {
+    setShowOverlay(false);
+    setPrefs({ right: "hidden" });
+  };
+  const browseHome = () => {
+    setPeer(null);
+    if (session) setMinimized(true);
+  };
   const ringingIds = useMemo(() => new Set(ringing.map((c) => c.agentId)), [ringing]);
 
   const lastFocus = useRef<HTMLElement | null>(null);
@@ -395,13 +424,13 @@ export function App() {
   useEffect(() => {
     const f = (e: FocusEvent) => {
       const t = e.target;
-      if (t instanceof HTMLElement && !t.closest(".call-stage, .ring-card")) lastFocus.current = t;
+      if (t instanceof HTMLElement && !t.closest(".call-stage, .ring-card, .meetings-dialog")) lastFocus.current = t;
     };
     document.addEventListener("focusin", f);
     return () => document.removeEventListener("focusin", f);
   }, []);
 
-  const overlayOpen = stageOpen || !!incoming;
+  const overlayOpen = stageOpen || !!incoming || pickerOpen;
   useEffect(() => {
     const wasOpen = overlayWasOpen.current;
     overlayWasOpen.current = overlayOpen;
@@ -430,7 +459,7 @@ export function App() {
     setComposerFocus((n) => n + 1);
   };
 
-  const callBusy = (agentId: string) => !!session || Object.values(state.calls).some((c) => c.agentId === agentId && (c.status === "active" || c.status === "ringing"));
+  const callBusy = (agentId: string) => browsingOnly || !!session || Object.values(state.calls).some((c) => c.agentId === agentId && (c.status === "active" || c.status === "ringing"));
 
   const inboxPane = (
     <InboxPane
@@ -462,11 +491,9 @@ export function App() {
       outbox={state.outbox.filter((o) => o.agentId === selected.id)}
       calls={state.calls}
       session={session}
+      inCall={callAgentId === selected.id}
       sessionCall={sessionCall}
-      sessionAgentName={sessionAgent?.name ?? session?.agentId ?? ""}
-      sessionActivity={activityOf(sessionAgent)}
       phase={session?.callId ? state.phases[session.callId] : undefined}
-      minimized={!!session && minimized}
       liveCall={liveCall}
       narrow={narrow}
       rightOpen={right === "open"}
@@ -504,7 +531,6 @@ export function App() {
       attentive={attention}
       onRetry={(clientId) => client.retry(clientId)}
       onCall={(from) => startCall(selected.id, from)}
-      onMaximize={() => setMinimized(false)}
     />
   ) : (
     <section className="chat chat-placeholder">
@@ -521,9 +547,19 @@ export function App() {
       data-mini={session && minimized ? "1" : "0"}
       style={{ "--left-panel-w": `${leftWidth}px`, "--right-panel-w": `${rightWidth}px` } as CSSProperties}
     >
-      {topBanner && <Banner level={topBanner.level} text={topBanner.text} inert={modal} />}
+      {topBanner && <Banner level={topBanner.level} text={topBanner.text} inert={blocked} />}
+      <CallBar
+        session={minimized ? session : null}
+        home={qualifySpeaker ? homeName : undefined}
+        agentName={sessionAgent?.name ?? session?.agentId ?? ""}
+        call={sessionCall}
+        phase={session?.callId ? state.phases[session.callId] : undefined}
+        activity={activityOf(sessionAgent)}
+        offline={state.conn !== "open"}
+        onMaximize={() => setMinimized(false)}
+      />
       <div className="main">
-        <div className="layout" inert={modal || memoryOpen || newAgentOpen || confirmOpen}>
+        <div className="layout" inert={blocked || browsingPeer}>
           {(view === "both" || view === "list") && (
             <Sidebar
               agents={state.agents}
@@ -541,28 +577,34 @@ export function App() {
               inboxSelected={!narrow && inboxShown}
               usage={state.usage}
               canCreate={state.newAgent !== null}
-              onSelect={(id) => select(id)}
-              onInbox={openInbox}
+              onSelect={(id) => { browseHome(); select(id); }}
+              onInbox={() => { browseHome(); openInbox(); }}
+              onMeetings={() => session ? setMinimized(false) : setMeetings([])}
+              onBrowse={session ? (link) => { setPeer(link); setMinimized(true); } : undefined}
               now={now}
             />
           )}
           {view === "both" && <PanelResizer side="left" />}
-          {(view === "inbox" || (view === "both" && inboxShown)) && inboxPane}
-          {(view === "chat" || (view === "both" && !inboxShown)) && chatPane}
-          {view === "info" && selected && (
-            <AgentInfo
-              agent={selected}
-              messages={state.messages[selected.id] ?? EMPTY}
-              voices={state.voices}
-              now={now}
-              inCall={callAgentId === selected.id}
-              onBack={back}
-              onCall={(from) => startCall(selected.id, from)}
-            />
-          )}
+          <div className="workspace-detail" inert={stageOpen}>
+            {(view === "inbox" || (view === "both" && inboxShown)) && inboxPane}
+            {(view === "chat" || (view === "both" && !inboxShown)) && chatPane}
+            {view === "info" && selected && (
+              <AgentInfo
+                agent={selected}
+                messages={state.messages[selected.id] ?? EMPTY}
+                voices={state.voices}
+                now={now}
+                inCall={callAgentId === selected.id}
+                callBusy={callBusy(selected.id)}
+                onBack={back}
+                onCall={(from) => startCall(selected.id, from)}
+              />
+            )}
+          </div>
           {view === "both" && selected && right === "open" && <PanelResizer side="right" />}
-          {view === "both" && selected && <SubPanel agent={selected} messages={state.messages[selected.id] ?? EMPTY} voices={state.voices} now={now} open={right === "open"} overlay={!docked} agendaRequest={agendaRequest} onClose={() => setPrefs({ right: "hidden" })} />}
+          {view === "both" && selected && <SubPanel agent={selected} messages={state.messages[selected.id] ?? EMPTY} voices={state.voices} now={now} open={right === "open"} overlay={!docked} agendaRequest={agendaRequest} onClose={closeRight} />}
         </div>
+        {peer && <ServerBrowser server={peer} home={homeName} hidden={!browsingPeer} inCall={!!session} onBack={browseHome} />}
         <CallStage
           session={session}
           agentName={sessionAgent?.name ?? session?.agentId ?? ""}
@@ -573,13 +615,14 @@ export function App() {
           calls={state.calls}
           servers={environments}
           offline={state.conn !== "open"}
-          voiceWarning={bannerParts.call.join(" ")}
+          voiceWarning={warning}
           otherRing={otherRing}
           minimized={minimized}
           narrow={narrow}
+          onShowInfo={!narrow && selected && right === "hidden" ? () => { setShowOverlay(true); setPrefs({ right: "open" }); } : undefined}
           onMinimize={() => setMinimized(true)}
           onTypeInChat={(agentId) => {
-            setMinimized(true);
+            browseHome();
             replyInChat(agentId);
           }}
         />
@@ -598,6 +641,17 @@ export function App() {
           />
         )}
       </div>
+      {pickerOpen && (
+        <Meetings
+          initial={meetings}
+          online={state.conn === "open"}
+          onClose={() => setMeetings(null)}
+          onStart={(host, participants) => {
+            setMeetings(null);
+            calls.start(host, undefined, participants);
+          }}
+        />
+      )}
       <Toasts />
       <FileViewer />
       <Lightbox />

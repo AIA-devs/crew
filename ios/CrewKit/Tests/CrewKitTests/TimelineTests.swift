@@ -77,6 +77,33 @@ final class TimelineTests: XCTestCase {
         XCTAssertEqual(pending, [text.clientId, voice.clientId])
     }
 
+    func testMeetingRepliesAndFailedVoiceAreVisibleUntilTheChatReceivesTheSameClientID() throws {
+        var state = CrewState()
+        state.apply(try Fixture.frame("snapshot-empty.json"))
+        var chat = Outbox()
+        var calls = Outbox()
+        let now = Date()
+        let reply = calls.addText(agentId: "rvn", text: "Call me later", now: now)
+        let regular = chat.addText(agentId: "rvn", text: reply.text, now: now.addingTimeInterval(1))
+        let voice = calls.addVoice(agentId: "rvn", mime: "audio/wav", data: Data([1]), questionId: nil, now: now.addingTimeInterval(2))
+        calls.ack(clientId: voice.clientId, error: "Rejected", answered: false, now: now)
+
+        let visible = state.visibleOutbox(chat: chat.items, calls: calls.items)
+        let pending = CrewState.chatPending(visible, agentId: "rvn")
+        XCTAssertEqual(pending.map(\.clientId), [reply.clientId, regular.clientId, voice.clientId])
+        XCTAssertEqual(pending.last?.status, .notDelivered)
+        XCTAssertEqual(pending.last?.error, "Rejected")
+        XCTAssertEqual(chat.items, [regular])
+        XCTAssertEqual(state.visibleOutbox(chat: chat.items, calls: []), [regular])
+
+        state.upsert(Message(id: 10, agentId: "rvn", role: .andrei, kind: .text,
+                             body: ["clientId": .string(reply.clientId), "text": .string(reply.text)],
+                             createdAt: "2027-01-01T10:00:00Z"))
+        let settled = state.visibleOutbox(chat: chat.items, calls: calls.items)
+        XCTAssertEqual(settled.map(\.clientId), [regular.clientId, voice.clientId])
+        XCTAssertEqual(calls.items.count, 2, "Only the sending connection settles the underlying queue")
+    }
+
     func testTypingWhileTheAgentWorksOnAndreisLastMessage() throws {
         var state = CrewState()
         state.apply(try Fixture.frame("snapshot-empty.json"))

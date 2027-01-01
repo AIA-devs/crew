@@ -49,27 +49,29 @@ struct UsageIndicators: View {
 
     var body: some View {
         let meters: [UsageMeter] = model.state.usage
-        if !meters.isEmpty {
-            TimelineView(.everyMinute) { context in
-                if let width {
-                    WidthLimit(width: width) {
-                        ViewThatFits(in: .horizontal) {
-                            row(meters, fit: .regular, now: context.date)
-                            row(meters, fit: .close, now: context.date)
-                            row(meters, fit: .small, now: context.date)
-                            row(meters, fit: .percents, now: context.date)
-                        }
-                    }
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                } else {
-                    row(meters, fit: .regular, now: context.date)
+        TimelineView(.everyMinute) { context in
+            if meters.isEmpty {
+                Button { showing = true } label: {
+                    Image(systemName: "gauge.medium")
                 }
+                .accessibilityLabel("Subscriptions & birds")
+            } else if let width {
+                WidthLimit(width: width) {
+                    ViewThatFits(in: .horizontal) {
+                        row(meters, fit: .regular, now: context.date)
+                        row(meters, fit: .close, now: context.date)
+                        row(meters, fit: .small, now: context.date)
+                        row(meters, fit: .percents, now: context.date)
+                    }
+                }
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            } else {
+                row(meters, fit: .regular, now: context.date)
             }
-            .popover(isPresented: $showing, arrowEdge: .top) {
-                UsagePopover()
-                    .environment(model)
-                    .presentationCompactAdaptation(.popover)
-            }
+        }
+        .sheet(isPresented: $showing) {
+            SubscriptionSheet(showUsage: !meters.isEmpty)
+                .environment(model)
         }
     }
 
@@ -85,9 +87,9 @@ struct UsageIndicators: View {
                         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(DimOnPress())
-                .modifier(UsageHover(help: UsageText.tooltip(meter, now: now, calendar: Calendar.current)))
+                .modifier(UsageHover(help: UsageText.tooltip(meter, now: now, calendar: Calendar.current) + "\nSubscriptions & birds"))
                 .accessibilityLabel(UsageText.accessibilityLabel(meter, calendar: Calendar.current))
-                .accessibilityHint(UsageText.hint)
+                .accessibilityHint("Shows usage, subscriptions and bird settings")
             }
         }
     }
@@ -131,37 +133,6 @@ private struct UsageHover: ViewModifier {
         #else
         content
         #endif
-    }
-}
-
-struct UsagePopover: View {
-    @Environment(CrewModel.self) private var model
-    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 280
-
-    var body: some View {
-        TimelineView(.everyMinute) { context in
-            content(model.state.usage.map { (meter: UsageMeter) -> UsageDetails in
-                UsageText.details(meter, now: context.date, calendar: Calendar.current)
-            })
-        }
-        .onAppear {
-            model.refreshUsage()
-        }
-    }
-
-    private func content(_ list: [UsageDetails]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(list) { (details: UsageDetails) in
-                if details.id != list.first?.id {
-                    Rectangle()
-                        .fill(Palette.separator)
-                        .frame(height: 0.5)
-                }
-                UsageDetailsBlock(details: details)
-            }
-        }
-        .padding(16)
-        .frame(width: min(width, 400), alignment: .leading)
     }
 }
 

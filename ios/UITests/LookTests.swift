@@ -101,8 +101,21 @@ final class LookTests: CrewUITestCase {
 
         openChat("Claude Workers")
         app.buttons["Call Claude Workers"].tap()
-        dismissAlerts()
         let end: XCUIElement = app.buttons["End call"]
+        let deadline = Date().addingTimeInterval(30)
+        repeat {
+            let allow = springboard.alerts.firstMatch.buttons["Allow"]
+            if allow.waitForExistence(timeout: 1) {
+                allow.tap()
+                break
+            }
+            let inApp = app.alerts.firstMatch.buttons["Allow"]
+            if inApp.exists {
+                inApp.tap()
+                break
+            }
+            if end.exists && end.isHittable { break }
+        } while Date() < deadline
         XCTAssertTrue(end.waitForExistence(timeout: 20), "the call screen did not open")
         sleep(3)
         attach("look-\(mode)-call")

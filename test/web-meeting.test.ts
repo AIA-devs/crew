@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { environmentsOf } from "../web/src/environments.ts";
-import { captionAuthor, inviteChoices, meetingRoster, scopeRows } from "../web/src/meeting.ts";
+import { captionAuthor, inviteChoices, liveCaptions, matchesFloor, meetingRoster, scopeRows } from "../web/src/meeting.ts";
 import type { AgentView, MeetingFloor, RoomSeat } from "../web/src/types.ts";
 
 const host: RoomSeat = { agentId: "owl", name: "Owl", environment: null, task: null, state: "here", leftAt: null, look: "round-orange-tuft" };
@@ -43,6 +43,15 @@ test("hand order is independent of participant order and tasks never become swit
   assert.doesNotMatch(JSON.stringify(lineup(host)), /Not shared|private/);
 });
 
+test("invite names distinguish local namesakes even when one already has a seat", () => {
+  const agents = [agent("owl", "Owl"), agent("second", "Owl")];
+  const all = inviteChoices(room(guest, [guest]), agents, [], {});
+  assert.deepEqual(all.map((c) => c.name), ["Owl (owl)", "Owl (second)"]);
+  const [remaining] = inviteChoices(room(host, [host]), agents, [], {});
+  assert.equal(remaining!.name, "Owl (second)");
+  assert.deepEqual(remaining!.to, { agentId: "second" });
+});
+
 test("the invite list excludes the remote front bird already present and keeps unrelated destinations", () => {
   const servers = environmentsOf({ environments: [
     { name: "Home", url: "https://home.invalid" },
@@ -59,6 +68,26 @@ test("the transcript retains the speaker from each line across a return", () => 
   assert.equal(captionAuthor({ ...line, speaker: second }, "Owl"), "Robin");
   assert.equal(captionAuthor({ ...line, who: "andrei", speaker: guest }, "Owl"), "You");
   assert.equal(captionAuthor(line, "Owl"), "Owl");
+});
+
+test("live captions and audio follow the committed version and server, keeping transcript indices", () => {
+  const floor = room(guest, [host, guest]);
+  floor.pendingSpeaker = host;
+  assert.equal(matchesFloor(floor, guest, 4), true);
+  assert.equal(matchesFloor(floor, host, 4), false);
+  assert.equal(matchesFloor(floor, guest, 2), false);
+  assert.equal(matchesFloor(floor, guest, undefined), false);
+  const line = { who: "agent" as const, text: "Hello", at: "" };
+  const transcript = [
+    { ...line, speaker: guest, floorVersion: 2 },
+    { ...line, speaker: host, floorVersion: 3 },
+    { ...line, who: "andrei" as const, speaker: guest, floorVersion: 4 },
+    { ...line, floorVersion: 4 },
+    { ...line, speaker: host, floorVersion: 4 },
+    line
+  ];
+  assert.deepEqual(liveCaptions(transcript, floor).map(({ line, index }) => [index, captionAuthor(line, "Owl")]), [[2, "You"], [3, "Night owl · Lab"]]);
+  assert.deepEqual(liveCaptions(transcript, { ...floor, floorVersion: 5 }), []);
 });
 
 test("the designated contact is independent of the last speaker, host, direct requests and waiting hands", () => {

@@ -70,7 +70,7 @@ export type LoginsDeps = {
   mark(home: string): string | null;
   paused(home: string): string[];
   ready(home: string, threadId: string | null): void;
-  working(threadId: string, since: string): boolean;
+  working(threadId: string, since: string, home: string): boolean;
   changed?(): void;
 };
 
@@ -250,7 +250,7 @@ export class Logins {
 
   private tryTurn(entry: LoginEntry): void {
     if (entry.trial) {
-      if (this.deps.working(entry.trial.threadId, entry.trial.at)) this.release(entry, "a turn is running");
+      if (this.deps.working(entry.trial.threadId, entry.trial.at, entry.home)) this.release(entry, "a turn is running");
       else if (this.now() - Date.parse(entry.trial.at) > TRIAL_STUCK_MS) this.write({ ...entry, trial: null, trialAt: this.at(TRIAL_BACKOFF_MS[0]) });
       return;
     }

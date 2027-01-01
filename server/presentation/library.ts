@@ -94,6 +94,7 @@ function draw({ shape, x, y, w, h, tone }: Part, label: string, override?: strin
     const size = line || h >= 56 ? 48 : 38;
     body += `<text class="${line ? "s" : "t"}" x="${labelX}" y="${labelY}" font-size="${size}" data-fit="${fit}">${label}</text>`;
   }
+  body = label ? `<g data-object="${shape}">${body}</g>` : body.replace(" ", ` data-object="${shape}" `);
   const shade = override ?? tone;
   return shade === "ink" ? body : `<g class="${shade}">${body}</g>`;
 }

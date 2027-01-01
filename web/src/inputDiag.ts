@@ -17,6 +17,7 @@ function describe(node: EventTarget | Element | null): string {
 }
 
 function hidden(node: EventTarget | null): boolean {
+  if (node instanceof Element && node.closest("[data-demo]")) return true;
   return node instanceof HTMLInputElement && (node.type === "password" || node.classList.contains("secret-input"));
 }
 

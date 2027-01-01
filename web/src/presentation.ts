@@ -8,7 +8,21 @@ type Op =
   | { kind: "focus"; id: string | null }
   | { kind: "erase"; ids: string[] }
   | { kind: "clear" };
-type Demo = { jpeg: string; action: string; paused: boolean; cursor?: { x: number; y: number; click: number } };
+export type Demo = {
+  jpeg: string;
+  action: string;
+  paused: boolean;
+  cursor?: { x: number; y: number; click: number };
+  epoch?: number;
+  caller?: boolean;
+  field?: number;
+  fieldRules?: { maxLength: number; numeric: boolean };
+};
+export type DemoInput =
+  | { op: "take" | "release" | "back" | "forward" }
+  | { op: "click"; x: number; y: number }
+  | { op: "scroll"; x: number; y: number; dy: number }
+  | { op: "fill"; field: number; value: string };
 type Identity = { callId: string; agentId: string; floorVersion: number; id: string; kind: "drawing" | "demo"; title: string };
 export type Presentation = Identity & { presenter: RoomSeat; frozen: boolean };
 export type PresentationFrame = Identity & {
@@ -20,7 +34,13 @@ export type PresentationFrame = Identity & {
   op?: Op;
   demo?: Demo;
 };
-export type PresentationControl = { t: "call.present"; callId: string; floorVersion: number; id?: string; action: "sync" | "pause" | "resume" | "stop" };
+type DrawingTarget = { layer: string; object: number };
+type Selection = { t: "call.present"; action: "select"; callId: string; floorVersion: number; id: string; rev: number } &
+  (DrawingTarget | { layer: null; object: null });
+export type PresentationControl = Selection | { t: "call.present"; callId: string; floorVersion: number } & (
+  | { id?: string; action: "sync" | "pause" | "resume" | "stop"; interactive?: true }
+  | { id: string; action: "demo"; input: DemoInput & { epoch: number } }
+);
 export type Slide = { meta: Presentation; rev: number; sheet?: Sheet; demo?: Demo; op?: Op };
 
 function advance(sheet: Sheet, op: Op): Sheet {
@@ -45,6 +65,28 @@ export class Presentations {
   private listening = new Set<() => void>();
   private readonly retired = new Set<string>();
   private requested = false;
+  private picked?: DrawingTarget;
+
+  selection(slide: Slide) {
+    return slide === this.latest && !slide.meta.frozen ? this.picked : undefined;
+  }
+
+  select(slide: Slide, report: unknown): Selection | null {
+    if (!report || typeof report !== "object" || this.reversed || this.requested ||
+        slide !== this.latest || slide.meta.frozen || !slide.sheet) return null;
+    const { rev, layer, object } = report as Record<string, unknown>;
+    if (rev !== slide.rev) return null;
+    const { callId, floorVersion, id } = slide.meta;
+    const base = { t: "call.present", action: "select", callId, floorVersion, id, rev } as const;
+    if (layer === null && object === null) {
+      this.picked = undefined;
+      return { ...base, layer, object };
+    }
+    if (typeof layer !== "string" || !slide.sheet.layers.some(item => item.id === layer) ||
+        typeof object !== "number" || !Number.isInteger(object) || object < 0 || object >= 400) return null;
+    this.picked = { layer, object };
+    return { ...base, layer, object };
+  }
 
   subscribe = (fn: () => void) => {
     this.listening.add(fn);
@@ -68,6 +110,7 @@ export class Presentations {
     this.latest = this.previous = null;
     this.reversed = this.requested = false;
     this.retired.clear();
+    this.picked = undefined;
     this.notify();
   }
 
@@ -78,6 +121,7 @@ export class Presentations {
     if (!call || call.status !== "active") return this.clear();
     if (disconnected || (call.floor?.floorVersion ?? 0) !== current.meta.floorVersion) {
       this.latest = freeze(current);
+      this.picked = undefined;
       this.requested = false;
       this.notify();
     }
@@ -91,6 +135,7 @@ export class Presentations {
       this.requested = false;
       if (meta?.callId === call.id && meta.floorVersion === frame.floorVersion) {
         this.retired.add(meta.id);
+        this.picked = undefined;
         this.latest = this.previous;
         this.previous = null;
         this.reversed = false;
@@ -106,6 +151,7 @@ export class Presentations {
     if (event === "end") {
       this.retired.add(id);
       if (!same) return;
+      this.picked = undefined;
       this.latest = this.previous;
       this.previous = null;
       this.reversed = this.requested = false;
@@ -130,6 +176,13 @@ export class Presentations {
       this.reversed = false;
     }
     const presenter: RoomSeat = seat ?? { agentId, name: agentId, state: "here", environment: null, task: null, look: null, leftAt: null };
+    if (this.picked) {
+      const { layer } = this.picked;
+      const before = same && old.sheet?.layers.find(item => item.id === layer);
+      const after = sheet?.layers.find(item => item.id === layer);
+      if (!before || !after || before.at !== after.at || before.svg !== after.svg ||
+          (frame.op?.kind === "replace" && frame.op.layer.id === after.id)) this.picked = undefined;
+    }
     const meta = same && old.meta.title === title && !old.meta.frozen ? old.meta : { callId, agentId, floorVersion, id, title, kind, presenter, frozen: false };
     this.latest = { meta, rev, sheet, demo: frame.demo, op: frame.op };
     this.notify();

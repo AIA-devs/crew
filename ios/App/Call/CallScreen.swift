@@ -13,7 +13,7 @@ struct CallScreen: View {
     private var calls: CallController { model.calls }
 
     private var call: CallView? {
-        session.callId.flatMap { model.state.calls[$0] }
+        session.callId.flatMap { model.calls.line.state.calls[$0] }
     }
 
     private var phase: CallStagePhase {
@@ -21,7 +21,7 @@ struct CallScreen: View {
     }
 
     private var activity: AgentActivity? {
-        model.state.agent(session.agentId)?.activity
+        model.calls.line.state.agent(session.agentId)?.activity
     }
 
     private var arrangement: RoomArrangement {
@@ -30,7 +30,7 @@ struct CallScreen: View {
 
     private var inRoom: Bool { session.room != nil || session.transfer != nil }
     private var name: String { model.callName(session) }
-    private var since: Date? { CallClock.since(session, calls: model.state.calls) }
+    private var since: Date? { CallClock.since(session, calls: model.calls.line.state.calls) }
     private var compact: Bool { inRoom && size.height < 900 }
 
     var body: some View {
@@ -57,7 +57,7 @@ struct CallScreen: View {
                 } else {
                     topBar
                     header
-                    CallFigureView(agentId: session.agentId, name: name, phase: phase, look: model.state.agent(session.agentId)?.look, levels: levels)
+                    CallFigureView(agentId: session.agentId, name: name, phase: phase, look: model.calls.line.state.agent(session.agentId)?.look, levels: levels)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .padding(.vertical, 6)
                         .accessibilityHidden(true)
@@ -98,6 +98,9 @@ struct CallScreen: View {
                 calls.minimize()
             }
             Spacer()
+            #if targetEnvironment(macCatalyst)
+            MacCallPageButton()
+            #endif
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
@@ -150,7 +153,7 @@ struct CallScreen: View {
         if other != nil || offline {
             VStack(spacing: 10) {
                 if let other {
-                    CallOtherRingCard(call: other, name: model.agentName(other.agentId))
+                    CallOtherRingCard(call: other, name: model.callAgentName(other.agentId), origin: calls.line.socket)
                 }
                 if offline {
                     CallOfflineNotice(queued: session.queued)
@@ -386,12 +389,13 @@ struct CallOfflineNotice: View {
 struct CallOtherRingCard: View {
     let call: CallView
     let name: String
+    let origin: URL
     @Environment(CrewModel.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                AgentAvatar(agentId: call.agentId, name: name, size: AvatarSize.header)
+                CallAvatar(agentId: call.agentId, name: name, look: model.calls.line.state.agent(call.agentId)?.look, size: AvatarSize.header)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(name) is calling")
                         .font(.subheadline.weight(.semibold))
@@ -406,12 +410,12 @@ struct CallOtherRingCard: View {
             HStack(spacing: 10) {
                 Button("Decline") {
                     CallHaptics.end()
-                    model.calls.decline(call)
+                    model.calls.decline(call, on: origin)
                 }
                 .buttonStyle(CallCardButtonStyle(prominent: false))
                 Button("End and answer") {
                     CallHaptics.accept()
-                    model.calls.endAndAnswer(call)
+                    model.calls.endAndAnswer(call, on: origin)
                 }
                 .buttonStyle(CallCardButtonStyle(prominent: true))
             }

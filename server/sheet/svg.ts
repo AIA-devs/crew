@@ -45,7 +45,8 @@ const VALUE_MAX = 48;
 const WHAT_MAX = 80;
 
 type Step<T> = { ok: true; at: number; value: T } | { ok: false; what: string } | { ok: false; limit: SvgLimit };
-type Count = { elements: number };
+export type SvgNode = { name: string; attributes: Map<string, string>; content: (string | SvgNode)[]; parent?: SvgNode };
+type Count = { elements: number; nodes?: SvgNode[]; path?: SvgNode[] };
 
 function fail<T>(what: string): Step<T> {
   return { ok: false, what };
@@ -157,12 +158,13 @@ export function svgAttributeProblem(name: string, value: string): string | null 
   return nameProblem(name) ?? valueProblem(name, value);
 }
 
-function checkText(source: string, from: number, to: number, parent: string | undefined): Step<null> {
+function checkText(source: string, from: number, to: number, parent: string | undefined, path?: SvgNode[]): Step<null> {
   if (from === to) return { ok: true, at: to, value: null };
   if (source.slice(from, to).includes("]]>")) return fail("the markup «]]>»");
   const decoded = decodeEntities(source, from, to);
   if (!decoded.ok) return decoded;
   if ((parent === undefined || !SVG_TEXT_ELEMENTS.has(parent)) && !BLANK.test(decoded.value)) return over("words");
+  if (path && parent && SVG_TEXT_ELEMENTS.has(parent)) path.at(-1)?.content.push(decoded.value);
   return { ok: true, at: to, value: null };
 }
 
@@ -186,7 +188,7 @@ function readAttribute(source: string, at: number, tagStart: number): Step<{ nam
   return { ok: true, at: close + 1, value: { name: name[0], value: decoded.value } };
 }
 
-function readStartTag(source: string, at: number): Step<{ name: string; closed: boolean }> {
+function readStartTag(source: string, at: number, attributes?: Map<string, string>): Step<{ name: string; closed: boolean }> {
   const name = matchAt(NAME, source, at + 1);
   if (!name) return fail(snippet(source, at));
   if (name[0] === "svg") return fail("an <svg> wrapper");
@@ -202,6 +204,7 @@ function readStartTag(source: string, at: number): Step<{ name: string; closed: 
     if (!attribute.ok) return attribute;
     if (seen.has(attribute.value.name)) return fail(`the attribute ${attribute.value.name} twice`);
     seen.add(attribute.value.name);
+    attributes?.set(attribute.value.name, attribute.value.value);
     cursor = attribute.at;
   }
 }
@@ -223,25 +226,35 @@ function readMarkup(source: string, at: number, stack: string[], count: Count): 
   if (source.startsWith("<![CDATA[", at)) return fail("CDATA");
   if (source.startsWith("<!", at)) return fail(/^<!doctype/i.test(source.slice(at, at + 9)) ? "a doctype" : "a declaration");
   if (source.startsWith("<?", at)) return fail(/^<\?xml(?:[\s?]|$)/i.test(source.slice(at, at + 6)) ? "an XML declaration" : "a processing instruction");
-  if (source.startsWith("</", at)) return readEndTag(source, at, stack);
-  const tag = readStartTag(source, at);
+  if (source.startsWith("</", at)) {
+    count.path?.pop();
+    return readEndTag(source, at, stack);
+  }
+  const attributes = count.nodes ? new Map<string, string>() : undefined;
+  const tag = readStartTag(source, at, attributes);
   if (!tag.ok) return tag;
   count.elements += 1;
   if (count.elements > SVG_MAX_ELEMENTS) return over("elements");
   if (stack.length + 1 > SVG_MAX_DEPTH) return over("depth");
+  if (attributes && count.nodes && count.path) {
+    const node: SvgNode = { name: tag.value.name, attributes, content: [], parent: count.path.at(-1) };
+    node.parent?.content.push(node);
+    count.nodes.push(node);
+    if (!tag.value.closed) count.path.push(node);
+  }
   if (!tag.value.closed) stack.push(tag.value.name);
   return { ok: true, at: tag.at, value: null };
 }
 
-function scan(source: string): Step<null> {
+function scan(source: string, nodes?: SvgNode[]): Step<null> {
   if (INVALID_CHAR.test(source)) return fail("an invalid character");
   const stack: string[] = [];
-  const count: Count = { elements: 0 };
+  const count: Count = { elements: 0, nodes, path: nodes && [] };
   let at = 0;
   while (at < source.length) {
     const open = source.indexOf("<", at);
     const textEnd = open === -1 ? source.length : open;
-    const text = checkText(source, at, textEnd, stack.at(-1));
+    const text = checkText(source, at, textEnd, stack.at(-1), count.path);
     if (!text.ok) return text;
     if (open === -1) break;
     const step = readMarkup(source, open, stack, count);
@@ -252,6 +265,11 @@ function scan(source: string): Step<null> {
   if (unclosed !== undefined) return fail(`<${unclosed}> without its </${unclosed}>`);
   if (count.elements === 0) return over("words");
   return { ok: true, at: source.length, value: null };
+}
+
+export function svgNodes(source: string): SvgNode[] {
+  const nodes: SvgNode[] = [];
+  return scan(source, nodes).ok ? nodes : [];
 }
 
 export function checkSvg(source: string): SvgCheck {

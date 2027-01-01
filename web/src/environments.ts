@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 
 export type EnvironmentLink = { name: string; url: string; current: boolean; front: string | null; frontId?: string };
 
+export const browsingOnly = typeof location !== "undefined" && new URLSearchParams(location.search).has("crewBrowse");
+
 function frontOf(raw: unknown): string | null {
   if (!raw || typeof raw !== "object") return null;
   const name = (raw as { name?: unknown }).name;

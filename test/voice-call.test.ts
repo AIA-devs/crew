@@ -1907,6 +1907,21 @@ describe("CallManager: Andrei calls", () => {
     assert.match(h.agent().at(-1)!.text, /^\[Andrei · call ended\]/);
   });
 
+  test("only interaction with the current presentation postpones a silent meeting's idle timeout", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const h = harness({ idleTimeoutMs: 15 * 60_000 });
+    const call = await h.begin();
+    const seat = { agentId: call.agentId, name: "Bird", look: null, environment: null, task: null, state: "here" as const, leftAt: null };
+    h.manager.updateFloor(call.id, { roomId: call.id, activeSpeaker: seat, pendingSpeaker: null, participants: [seat], floorVersion: 2, revision: 2 });
+    t.mock.timers.tick(10 * 60_000);
+    h.manager.presentationActivity(call.id, 2);
+    t.mock.timers.tick(10 * 60_000);
+    assert.equal(h.manager.get(call.id)!.status, "active");
+    h.manager.presentationActivity(call.id, 1);
+    t.mock.timers.tick(5 * 60_000 + 1);
+    assert.equal(h.manager.get(call.id)!.status, "ended");
+  });
+
   test("finished calls are pruned from memory, keeping the latest few", async () => {
     const h = harness();
     const ids: string[] = [];

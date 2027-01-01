@@ -43,6 +43,7 @@ public struct CrewState: Hashable, Sendable {
     public var inbox: [InboxItem] = []
     public var todos: [TodoItem] = []
     public var usage: [UsageMeter] = []
+    public private(set) var subscriptionsVersion = 0
     public var memory: [String: MemoryView] = [:]
     public var memoryMissing: Set<String> = []
     public var tree: FlockTree?
@@ -90,7 +91,7 @@ public struct CrewState: Hashable, Sendable {
                 starts[agentId] = CrewState.start(historyStart[agentId], in: unique)
                 for message in unique {
                     if let call = message.call {
-                        calls[call.id] = call.keeping(calls[call.id] ?? self.calls[call.id])
+                        calls[call.id] = call.keeping(calls[call.id] ?? self.calls[call.id], fromHistory: true)
                     }
                 }
             }
@@ -119,6 +120,8 @@ public struct CrewState: Hashable, Sendable {
             inbox = items
         case .todos(let items):
             todos = items
+        case .subscriptionsChanged:
+            subscriptionsVersion += 1
         case .usage(let meters):
             usage = meters
         case .memory(let agentId, let view):
@@ -145,14 +148,14 @@ public struct CrewState: Hashable, Sendable {
         case .message(let message):
             upsert(message)
         case .call(let call):
-            calls[call.id] = call.keeping(calls[call.id])
+            updateCall(call)
         case .callPhase(let callId, let phase):
             phases[callId] = phase
         case .banner(let level, let text):
             banner = text.isEmpty ? nil : Banner(level: level, text: text)
         case .version(let web):
             webVersion = web
-        case .callAudio, .callPresentation, .callStopAudio, .callMoved, .ack, .secretResult, .agentResult, .ping, .resume, .unknown:
+        case .callAudio, .callPresentation, .callStopAudio, .callMoved, .ack, .secretResult, .agentResult, .subscriptionsResult, .ping, .resume, .unknown:
             break
         }
     }
@@ -163,8 +166,18 @@ public struct CrewState: Hashable, Sendable {
             return
         }
         let held: [String: CallPhase] = phases
+        let previous = calls
         apply(frame)
-        phases = held.filter { (entry: (key: String, value: CallPhase)) -> Bool in calls[entry.key]?.isLive ?? false }
+        phases = held.filter { (entry: (key: String, value: CallPhase)) -> Bool in
+            calls[entry.key]?.isLive == true && calls[entry.key]?.floor?.floorVersion == previous[entry.key]?.floor?.floorVersion
+        }
+    }
+
+    private mutating func updateCall(_ call: CallView, fromHistory: Bool = false) {
+        let previous = calls[call.id]
+        let current = call.keeping(previous, fromHistory: fromHistory)
+        if let version = previous?.floor?.floorVersion, current.floor?.floorVersion != version { phases[call.id] = .listening }
+        calls[call.id] = current
     }
 
     public mutating func awaitFullHistory() {
@@ -215,7 +228,7 @@ public struct CrewState: Hashable, Sendable {
         messages[message.agentId] = list
         historyStart[message.agentId] = CrewState.start(historyStart[message.agentId], in: list)
         if let call = message.call {
-            calls[call.id] = call.keeping(calls[call.id])
+            updateCall(call, fromHistory: true)
         }
         return isNew
     }

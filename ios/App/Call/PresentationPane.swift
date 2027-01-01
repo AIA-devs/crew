@@ -23,16 +23,23 @@ struct PresentationPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(Text(presentation.title))
-                .accessibilityAddTraits(.isImage)
-            if let live = display.active, !live.frozen, let demo = display.demo {
-                HStack(spacing: 8) {
-                    if let other = display.thumbnail { thumbnail(other) }
-                    Text(demo.paused ? "Demo paused" : presentation.frozen ? "Frozen" : demo.action)
-                        .font(.caption)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
+                .accessibilityAddTraits(presentation.frozen ? .isImage : [])
+            if !presentation.frozen, let live = display.active, !live.frozen, let demo = display.demo {
+                HStack(spacing: 4) {
+                    if let other = display.thumbnail { thumbnail(other, small: demo.inputEpoch != nil) }
+                    if let epoch = demo.inputEpoch {
+                        DemoTools(demo: demo, presenter: live.presenter.name) { input in
+                            model.calls.sendDemoInput(input, epoch: epoch, for: live)
+                        }
+                        .id("\(live.id)-\(epoch)")
+                        .disabled(!display.canSendDemoInput(for: live))
+                    } else {
+                        Text(demo.paused ? "Demo paused" : demo.action)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    }
                     control(demo.paused ? .resume : .pause, for: live, label: demo.paused ? "Resume demo" : "Pause demo", symbol: demo.paused ? "play.fill" : "pause.fill")
                     control(.stop, for: live, label: "Stop demo", symbol: "stop.fill")
                 }
@@ -60,9 +67,13 @@ struct PresentationPane: View {
         Group {
             if let drawing = display.drawing(for: share),
                let url = Bundle.main.url(forResource: "PresentationSheet", withExtension: "html") ?? model.webURL?.appendingPathComponent("sheet.html") {
-                PresentationDrawing(renderer: url, drawing: drawing, frozen: share.frozen || compact)
+                PresentationDrawing(renderer: url, drawing: drawing, frozen: share.frozen || compact) { message in
+                    model.calls.selectDrawing(message, for: share)
+                }
             } else if let demo = display.demo(for: share) {
-                PresentationDemo(demo: demo, frozen: share.frozen, compact: compact)
+                PresentationDemo(demo: demo, frozen: !display.canSendDemoInput(for: share), compact: compact) { input, epoch in
+                    model.calls.sendDemoInput(input, epoch: epoch, for: share)
+                }
             } else {
                 ProgressView()
             }
@@ -71,28 +82,31 @@ struct PresentationPane: View {
         .clipped()
     }
 
-    private func thumbnail(_ other: LivePresentation) -> some View {
+    private func thumbnail(_ other: LivePresentation, small: Bool = false) -> some View {
         Button {
             display.swap()
         } label: {
             HStack(spacing: 6) {
                 surface(other, compact: true)
-                    .frame(width: 56, height: 35)
+                    .frame(width: small ? 40 : 56, height: small ? 25 : 35)
                     .allowsHitTesting(false)
                     .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 5))
                     .clipShape(RoundedRectangle(cornerRadius: 5))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(other.presenter.name)
-                        .font(.caption.weight(.semibold))
-                    Text(other.frozen ? "Previous" : "Live")
-                        .foregroundStyle(other.frozen ? Palette.text2 : Palette.work)
-                        .font(.caption2)
+                if !small {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(other.presenter.name)
+                            .font(.caption.weight(.semibold))
+                        Text(other.frozen ? "Previous" : "Live")
+                            .foregroundStyle(other.frozen ? Palette.text2 : Palette.work)
+                            .font(.caption2)
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: 86, alignment: .leading)
                 }
-                .lineLimit(1)
-                .frame(maxWidth: 86, alignment: .leading)
             }
             .padding(.horizontal, 6)
             .frame(height: 44)
+            .contentShape(Rectangle())
             .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
         }
         .buttonStyle(.plain)
@@ -110,8 +124,89 @@ struct PresentationPane: View {
                 .background(Color.white.opacity(0.11), in: Circle().inset(by: 4))
         }
         .buttonStyle(.plain)
+        .disabled(display.control(action, for: live) == nil)
         .accessibilityLabel(Text(label))
         .accessibilityHint(Text(live.presenter.name))
+    }
+}
+
+private struct DemoTools: View {
+    let demo: PresentationFrame.Demo
+    let presenter: String
+    let send: (DemoInput) -> Bool
+
+    var body: some View {
+        let mine = demo.caller == true
+        let label = mine ? "Give control back to \(presenter)" : "Take control of the demo"
+        Text(mine ? demo.action : "Tap to try")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        if let field = demo.field {
+            DemoEntry(rules: demo.fieldRules ?? .standard) { send(.fill(field: field, value: $0)) }
+                .id(field)
+        }
+        MeetingButton(icon: mine ? "arrow.uturn.backward" : "hand.tap", label: label, selected: mine) {
+            _ = send(mine ? .release : .take)
+        }
+        Menu {
+            Button("Go back", systemImage: "chevron.left") { _ = send(.back) }
+            Button("Go forward", systemImage: "chevron.right") { _ = send(.forward) }
+            Button("Scroll up", systemImage: "arrow.up") { _ = send(.scroll(x: 480, y: 300, dy: -400)) }
+            Button("Scroll down", systemImage: "arrow.down") { _ = send(.scroll(x: 480, y: 300, dy: 400)) }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Navigate the demo")
+        .help("Navigate the demo")
+    }
+}
+
+private struct DemoEntry: View {
+    let rules: DemoFieldRules
+    let apply: (SecretValue) -> Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var draft = DemoDraft()
+    @FocusState private var focused: Bool
+
+    private func submit() {
+        if isEnabled { draft.submit(using: rules, apply: apply) }
+    }
+
+    var body: some View {
+        let problem = rules.problem(for: draft.text)
+        MeetingButton(icon: "keyboard", label: "Enter test text", selected: true) { draft.editing = true }
+            .popover(isPresented: $draft.editing) {
+                VStack(alignment: .leading, spacing: 12) {
+                    TextField(rules.numeric ? "Test number" : "Test data only", text: $draft.text)
+                        .textFieldStyle(.roundedBorder)
+                        .textContentType(nil)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($focused)
+                        .onSubmit(submit)
+                    Text(problem ?? "Use test data only. Never enter credentials. Limit \(rules.maxLength) characters. Apply fills the field. Save in the app.")
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Cancel", role: .cancel) { draft = DemoDraft() }
+                        Spacer()
+                        Button("Apply", action: submit)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!isEnabled || problem != nil)
+                    }
+                }
+                .padding()
+                .frame(idealWidth: 280, maxWidth: 320)
+                .privacySensitive()
+                .presentationCompactAdaptation(.popover)
+                .onAppear { focused = true }
+            }
+            .onDisappear { draft = DemoDraft() }
     }
 }
 
@@ -119,14 +214,15 @@ private struct PresentationDemo: View {
     let demo: PresentationFrame.Demo
     let frozen: Bool
     let compact: Bool
+    let send: (DemoInput, Int) -> Void
     @State private var decoder = DemoFrameDecoder()
     @State private var click: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            if let image = decoder.image {
-                Image(uiImage: image)
+            if let displayed = decoder.displayed {
+                Image(uiImage: displayed.image)
                     .resizable()
                     .scaledToFit()
                     .overlay {
@@ -138,6 +234,12 @@ private struct PresentationDemo: View {
                                         y: frame.size.height * CGFloat(cursor.y / 600)
                                     )
                             }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                        if !compact, !frozen, let epoch = demo.inputEpoch, displayed.epoch == epoch {
+                            DemoGestures { send($0, epoch) }
+                                .id(epoch)
                         }
                     }
             } else if decoder.failed {
@@ -148,8 +250,8 @@ private struct PresentationDemo: View {
                 ProgressView()
             }
         }
-        .onChange(of: demo.jpeg, initial: true) { _, jpeg in
-            decoder.show(jpeg, limit: compact ? 240 : 960)
+        .onChange(of: DemoImage(epoch: demo.epoch, jpeg: demo.jpeg, limit: compact ? 240 : 960), initial: true) { _, frame in
+            decoder.show(frame)
         }
         .onDisappear { decoder.stop() }
         .onChange(of: demo.cursor?.click) { _, value in
@@ -181,27 +283,98 @@ private struct PresentationDemo: View {
     }
 }
 
+private struct DemoGestures: UIViewRepresentable {
+    let send: (DemoInput) -> Void
+
+    func makeUIView(context: Context) -> Surface {
+        let view = Surface()
+        view.isAccessibilityElement = true
+        view.accessibilityLabel = "Live app"
+        view.accessibilityTraits = [.allowsDirectInteraction]
+        view.accessibilityHint = "Tap to use the app. Drag up or down to scroll. A keyboard button appears for test fields."
+        view.addGestureRecognizer(UITapGestureRecognizer(target: view, action: #selector(Surface.tap(_:))))
+        let pan = UIPanGestureRecognizer(target: view, action: #selector(Surface.pan(_:)))
+        pan.allowedScrollTypesMask = .all
+        pan.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(pan)
+        return view
+    }
+
+    func updateUIView(_ view: Surface, context: Context) {
+        view.send = send
+    }
+
+    final class Surface: UIView {
+        var send: ((DemoInput) -> Void)?
+        private var target = CGPoint.zero
+        private var lastScroll: TimeInterval = 0
+
+        override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+            guard let send, direction == .up || direction == .down else { return false }
+            send(.scroll(x: 480, y: 300, dy: direction == .up ? -400 : 400))
+            return true
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            if touches.count == 1 { send?(.take) }
+            super.touchesBegan(touches, with: event)
+        }
+
+        @objc func tap(_ gesture: UITapGestureRecognizer) {
+            if let input = DemoInput.pointer(at: gesture.location(in: self), in: bounds.size) {
+                send?(input)
+            }
+        }
+
+        @objc func pan(_ gesture: UIPanGestureRecognizer) {
+            let now = ProcessInfo.processInfo.systemUptime
+            let delta = gesture.translation(in: self)
+            switch gesture.state {
+            case .began:
+                target = gesture.location(in: self)
+                if gesture.numberOfTouches > 0 {
+                    target.x -= delta.x
+                    target.y -= delta.y
+                }
+            case .changed where now - lastScroll >= 0.075, .ended: break
+            default: return
+            }
+            guard let input = DemoInput.pointer(at: target, in: bounds.size, scroll: -delta.y) else { return }
+            gesture.setTranslation(.zero, in: self)
+            lastScroll = now
+            send?(input)
+        }
+    }
+}
+
+private struct DemoImage: Equatable, Sendable {
+    let epoch: Int?
+    let jpeg: String
+    let limit: Int
+}
+
 @MainActor
 @Observable
 private final class DemoFrameDecoder {
-    private(set) var image: UIImage?
+    private(set) var displayed: (image: UIImage, epoch: Int?)?
     private(set) var failed = false
-    @ObservationIgnored private var pending: String?
+    @ObservationIgnored private var pending: DemoImage?
     @ObservationIgnored private var worker: Task<Void, Never>?
 
-    func show(_ jpeg: String, limit: Int) {
-        guard !jpeg.isEmpty else { return }
-        pending = jpeg
+    func show(_ frame: DemoImage) {
+        guard !frame.jpeg.isEmpty else { return stop() }
+        pending = frame
         guard worker == nil else { return }
         worker = Task {
-            while let encoded = pending {
+            while let frame = pending {
                 pending = nil
                 let decoded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                    guard let data = Data(base64Encoded: encoded), data.starts(with: [0xff, 0xd8]) else { return nil }
-                    return RemoteImageCache.decode(data, maxPixel: limit)
+                    guard let data = Data(base64Encoded: frame.jpeg), data.starts(with: [0xff, 0xd8]) else { return nil }
+                    return RemoteImageCache.decode(data, maxPixel: frame.limit)
                 }.value
                 guard !Task.isCancelled else { return }
-                image = decoded
+                if let pending, pending.epoch != frame.epoch { continue }
+                displayed = decoded.map { (image: $0, epoch: frame.epoch) }
                 failed = decoded == nil
             }
             worker = nil
@@ -212,5 +385,7 @@ private final class DemoFrameDecoder {
         worker?.cancel()
         worker = nil
         pending = nil
+        displayed = nil
+        failed = false
     }
 }

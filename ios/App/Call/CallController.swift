@@ -13,6 +13,7 @@ struct ChatRequest: Identifiable, Equatable {
     let id: UUID = UUID()
     let agentId: String
     var questionId: String? = nil
+    var socket: URL? = nil
 }
 
 @MainActor
@@ -25,18 +26,13 @@ protocol CallSystem: AnyObject {
     func callsChanged()
 }
 
-private enum OutgoingCallFrame: Sendable {
-    case frame(ClientFrame, Data?)
-    case flush(AsyncStream<Void>.Continuation)
-}
-
 @MainActor
 @Observable
 final class CallController {
     private(set) var session: CallSession?
     private(set) var phase: CallPhase?
     private(set) var ringing: [CallView] = []
-    private(set) var connection: ConnectionStatus = .connecting
+    var connection: ConnectionStatus { line.state.connection }
     private(set) var minimized: Bool = false
     private(set) var speaker: Bool = true
     private(set) var toast: CallToast?
@@ -45,51 +41,45 @@ final class CallController {
     var chatRequest: ChatRequest?
 
     @ObservationIgnored private(set) var micLevel: Double = 0
-    @ObservationIgnored private var machine = CallMachine()
-    private let crew: CrewConnection
+    let line: MeetingLine
     let presentations = PresentationDisplay()
     private let engine = CallAudioEngine()
     @ObservationIgnored private var capture: CallCapture?
-    @ObservationIgnored private var outgoing: AsyncStream<OutgoingCallFrame>.Continuation
-    @ObservationIgnored private var sendTask: Task<Void, Never>?
     @ObservationIgnored private var micTask: Task<Void, Never>?
     @ObservationIgnored private var tickTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var otherRingId: String?
     @ObservationIgnored private var heldMic: Int?
+    @ObservationIgnored private var declineSocket: URL?
     @ObservationIgnored private var declinedEarly: [String: Date] = [:]
     @ObservationIgnored weak var system: CallSystem?
-    @ObservationIgnored var onSwitchServer: ((CallServerSwitch) -> Void)?
-    @ObservationIgnored var onReturnHome: (() -> Task<Void, Never>?)?
-    @ObservationIgnored var onArrived: ((URL) -> Void)?
     @ObservationIgnored private var announced: Date?
     @ObservationIgnored private var departureTask: Task<Void, Never>?
 
-    init(connection: CrewConnection) {
-        crew = connection
-        let (stream, sink) = AsyncStream.makeStream(of: OutgoingCallFrame.self, bufferingPolicy: .unbounded)
-        outgoing = sink
-        machine.client = CallController.clientDescription()
-        sendTask = Task {
-            for await item in stream {
-                switch item {
-                case .frame(let frame, let binary):
-                    _ = await connection.sendCallFrame(frame, binary: binary)
-                case .flush(let done):
-                    done.finish()
-                }
-            }
+    init(line: MeetingLine) {
+        self.line = line
+        declineSocket = line.socket
+        line.machine.client = CallController.clientDescription()
+        line.userSpeaking = { [weak self] in self?.capture?.pipeline.inSpeech ?? false }
+        line.onEffects = { [weak self] effects in self?.render(effects) }
+        line.onPresentation = { [weak self] frame in
+            guard let self, case .callPresentation(let change) = frame else { return }
+            if let request = self.presentations.receive(change) { self.line.send(request) }
+        }
+        line.onSnapshot = { [weak self] in
+            guard let self else { return }
+            self.engine.setSpeechRate(self.line.state.speechRate)
         }
         engine.onBlock = { [weak self] block in
             self?.process(block)
         }
         engine.onPlaybackIdle = { [weak self] in
             guard let self else { return }
-            self.apply(self.machine.playbackIdle())
+            self.apply(self.line.machine.playbackIdle())
         }
         engine.onDiag = { [weak self] event, detail in
             guard let self else { return }
-            self.apply(self.machine.diag(event, detail))
+            self.apply(self.line.machine.diag(event, detail))
         }
         engine.onRoute = { [weak self] in
             guard let self, self.session != nil else { return }
@@ -101,7 +91,7 @@ final class CallController {
         }
         engine.onProblem = { [weak self] problem in
             guard let self else { return }
-            self.apply(self.machine.micFailed(token: self.machine.micToken, problem: problem))
+            self.apply(self.line.machine.micFailed(token: self.line.machine.micToken, problem: problem))
         }
         engine.onFailed = { [weak self] problem in
             self?.engineFailed(problem)
@@ -110,9 +100,9 @@ final class CallController {
 
     var playbackLevel: Double { engine.playbackLevel }
 
-    var knownCalls: [String: CallView] { machine.calls }
+    var knownCalls: [String: CallView] { line.machine.calls }
 
-    var hasPendingDeclines: Bool { machine.hasPendingDeclines }
+    var hasPendingDeclines: Bool { line.hasPendingDeclines }
 
     var incoming: CallView? {
         guard session == nil else { return nil }
@@ -130,96 +120,60 @@ final class CallController {
     }
 
     func liveCall(agentId: String) -> CallView? {
-        machine.liveCall(agentId: agentId)
+        line.machine.liveCall(agentId: agentId)
     }
 
-    func handle(_ event: CrewEvent) {
-        switch event {
-        case .changed(let snapshot):
-            engine.setSpeechRate(snapshot.state.speechRate)
-            let status = snapshot.state.connection
-            guard status != connection else { return }
-            connection = status
-            apply(machine.connection(status))
-        case .frame(let frame):
-            switch frame {
-            case .callPresentation(let change):
-                if let request = presentations.receive(change) { outgoing.yield(.frame(request, nil)) }
-            case .snapshot, .message, .call, .callPhase, .ack, .agent:
-                apply(machine.receive(frame, now: Date()))
-            default:
-                break
-            }
-        case .audio(let header, let data):
-            apply(machine.audio(header, data, userSpeaking: capture?.pipeline.inSpeech ?? false))
-        case .stopAudio(let callId):
-            apply(machine.stopAudio(callId: callId))
-        case .moved(let callId):
-            apply(machine.moved(callId: callId))
-        case .server(let url):
-            serverChanged(url)
-        }
-    }
-
-    func serverChanged(_ url: URL) {
-        apply(machine.serverChanged(url, now: Date()))
-    }
-
-    func setServers(_ servers: [EnvironmentChoice]) {
-        machine.servers = servers
-    }
-
-    func setSocket(_ url: URL?) {
-        machine.socket = url
+    func browse(_ url: URL, servers: [EnvironmentChoice]) {
+        line.browse(url, servers: servers)
+        sync()
     }
 
     func press(_ tile: RoomTile) {
         guard tile.press else { return }
-        apply(machine.press(key: tile.key, name: tile.name, to: tile.to, now: Date()))
-    }
-
-    func refuseMove() {
-        apply(machine.refuseMove(now: Date()))
+        apply(line.machine.press(key: tile.key, name: tile.name, to: tile.to, now: Date()))
     }
 
     func start(agentId: String) {
         minimized = false
-        apply(machine.start(agentId: agentId, now: Date()))
+        apply(line.machine.start(agentId: agentId, now: Date()))
     }
 
-    func accept(_ call: CallView) {
+    func accept(_ call: CallView, on origin: URL) {
+        guard line.isRinging(call, on: origin), !isDeclined(call.id) else { return }
         if system?.requestAnswer(call.id) == true { return }
         minimized = false
-        apply(machine.accept(call, now: Date()))
+        apply(line.machine.accept(call, now: Date()))
     }
 
     func rejoin(_ call: CallView) {
         minimized = false
-        apply(machine.rejoin(call, now: Date()))
+        apply(line.machine.rejoin(call, now: Date()))
     }
 
-    func decline(_ call: CallView) {
+    func decline(_ call: CallView, on origin: URL) {
+        guard line.isRinging(call, on: origin) else { return }
         declined.insert(call.id)
         if system?.requestEnd(call.id) == true {
             sync()
             return
         }
-        apply(machine.decline(call))
+        apply(line.machine.decline(call))
     }
 
     func endRemote(_ call: CallView) {
-        apply(machine.endRemote(call))
+        apply(line.machine.endRemote(call))
     }
 
     func end() {
         if let callId = session?.callId ?? session?.legs.last, system?.requestEnd(callId) == true { return }
-        apply(machine.hangUp(now: Date()))
+        apply(line.machine.hangUp(now: Date()))
     }
 
-    func endAndAnswer(_ call: CallView) {
+    func endAndAnswer(_ call: CallView, on origin: URL) {
+        guard line.isRinging(call, on: origin), !isDeclined(call.id) else { return }
         if system?.requestAnswer(call.id) == true { return }
-        apply(machine.hangUp(now: Date()))
-        accept(call)
+        minimized = false
+        line.endAndAnswer(call)
     }
 
     func toggleMute() {
@@ -228,35 +182,39 @@ final class CallController {
         systemMuted(!session.muted)
     }
 
-    func systemAnswered(callId: String, agentId: String) {
+    @discardableResult
+    func systemAnswered(callId: String, agentId: String, on socket: URL) -> Bool {
+        guard line.answer(callId: callId, agentId: agentId, on: socket) else { return false }
         minimized = false
-        apply(machine.answer(callId: callId, agentId: agentId, now: Date()))
+        return true
     }
 
-    func systemDeclined(callId: String) {
-        declined.insert(callId)
-        declinedEarly[callId] = Date()
-        apply(machine.decline(callId: callId))
+    func systemDeclined(callId: String, on socket: URL) {
+        if line.socket == socket {
+            declined.insert(callId)
+            declinedEarly[callId] = Date()
+        }
+        line.decline(callId: callId, on: socket)
     }
 
     func isDeclined(_ callId: String) -> Bool {
         declined.contains(callId) || declinedEarly[callId] != nil
     }
 
-    func systemEnded(callId: String) {
-        guard let session, session.callId == callId || session.legs.contains(callId) else { return }
-        apply(machine.hangUp(now: Date()))
+    func systemEnded(_ call: SystemCall) {
+        guard call.owns(session, on: line.socket) else { return }
+        apply(line.machine.hangUp(now: Date()))
     }
 
     func systemMuted(_ muted: Bool) {
-        apply(machine.setMuted(muted, ending: capture, uptime: ProcessInfo.processInfo.systemUptime))
+        apply(line.machine.setMuted(muted, ending: capture, uptime: ProcessInfo.processInfo.systemUptime))
     }
 
     func systemAudioActivated() {
         guard let token = heldMic else { return }
         heldMic = nil
-        guard token == machine.micToken, session != nil else { return }
-        apply(machine.diag("mic-held", "CallKit audio active"))
+        guard token == line.machine.micToken, session != nil else { return }
+        apply(line.machine.diag("mic-held", "CallKit audio active"))
         startEngine(token)
     }
 
@@ -265,7 +223,7 @@ final class CallController {
     }
 
     func retryMic() {
-        apply(machine.retryMic())
+        apply(line.machine.retryMic())
     }
 
     func toggleSpeaker() {
@@ -284,49 +242,54 @@ final class CallController {
     func typeInChat() {
         guard let session else { return }
         minimized = true
-        chatRequest = ChatRequest(agentId: session.agentId)
+        chatRequest = ChatRequest(agentId: session.agentId, socket: line.socket)
     }
 
-    func replyWithMessage(_ call: CallView, text: String) {
-        decline(call)
+    func replyWithMessage(_ call: CallView, text: String, on origin: URL) {
+        guard incoming?.id == call.id, line.isRinging(call, on: origin) else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            let crew = self.crew
-            let agentId = call.agentId
-            Task { _ = await crew.sendText(agentId: agentId, text: trimmed) }
+            line.sendText(agentId: call.agentId, text: trimmed)
         }
-        chatRequest = ChatRequest(agentId: call.agentId)
+        decline(call, on: origin)
+        chatRequest = ChatRequest(agentId: call.agentId, socket: origin)
     }
 
     func sendVoiceMessage(agentId: String, mime: String, data: Data, questionId: String?, replyTo: Int?) {
-        let crew = self.crew
-        Task { _ = await crew.sendVoice(agentId: agentId, mime: mime, data: data, questionId: questionId, replyTo: replyTo) }
+        line.sendVoice(agentId: agentId, mime: mime, data: data, questionId: questionId, replyTo: replyTo)
     }
 
     func dismissToast() {
         toast = nil
     }
 
+    func selectDrawing(_ message: JSONValue, for presentation: LivePresentation) {
+        guard let request = presentations.selectDrawing(message, for: presentation) else { return }
+        line.send(request)
+    }
+
     func controlPresentation(_ action: PresentationAction, for presentation: LivePresentation) {
         guard let request = presentations.control(action, for: presentation) else { return }
-        outgoing.yield(.frame(request, nil))
+        line.send(request)
+    }
+
+    @discardableResult
+    func sendDemoInput(_ input: DemoInput, epoch: Int, for presentation: LivePresentation) -> Bool {
+        guard !line.machine.presentationSwitchPending,
+              let request = presentations.input(input, epoch: epoch, for: presentation) else { return false }
+        line.send(request)
+        return true
     }
 
     private func apply(_ effects: [CallEffect]) {
-        var target: CallServerSwitch?
-        var home: Task<Void, Never>?
-        var arrived: URL?
+        line.submit(effects)
+    }
+
+    private func render(_ effects: [CallEffect]) {
         for effect in effects {
             switch effect {
-            case .send(let frame, let binary):
-                outgoing.yield(.frame(frame, binary))
-            case .sendVoice(let agentId, let mime, let data):
-                let crew = self.crew
-                let returned: Task<Void, Never>? = home
-                Task {
-                    await returned?.value
-                    _ = await crew.sendVoice(agentId: agentId, mime: mime, data: data)
-                }
+            case .send, .sendVoice, .switchServer, .returnHome, .arrived:
+                break
             case .openMic(let token):
                 openMic(token)
             case .closeMic:
@@ -355,32 +318,13 @@ final class CallController {
                 engine.playCue(cue)
             case .nextLeg:
                 engine.nextLeg()
-            case .switchServer(let next):
-                target = next
-            case .returnHome:
-                home = returnHome()
             case .awaitDeparture(let deadline):
                 awaitDeparture(deadline)
-            case .arrived(let url):
-                arrived = url
             case .clearToast(let text):
                 if toast?.text == text { toast = nil }
             }
         }
         sync()
-        if let arrived { onArrived?(arrived) }
-        if let target { onSwitchServer?(target) }
-    }
-
-    private func returnHome() -> Task<Void, Never> {
-        departureTask?.cancel()
-        departureTask = nil
-        let (sent, done) = AsyncStream.makeStream(of: Void.self)
-        outgoing.yield(.flush(done))
-        return Task { [weak self] in
-            for await _ in sent {}
-            await self?.onReturnHome?()?.value
-        }
     }
 
     private func awaitDeparture(_ deadline: Date) {
@@ -389,29 +333,34 @@ final class CallController {
             let wait: TimeInterval = max(0, deadline.timeIntervalSinceNow) + 0.05
             try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             guard let self, !Task.isCancelled else { return }
-            self.apply(self.machine.departureDue(now: Date()))
+            self.apply(self.line.machine.departureDue(now: Date()))
         }
     }
 
     private func sync() {
+        if declineSocket != line.socket {
+            declineSocket = line.socket
+            declined.removeAll()
+            declinedEarly.removeAll()
+        }
         let wasActive = session != nil
-        if session != machine.session { session = machine.session }
-        if let request = presentations.bind(machine.presentationRoute) { outgoing.yield(.frame(request, nil)) }
-        if let transfer = machine.session?.transfer, let shown = transfer.shownAt, shown != announced {
+        if session != line.machine.session { session = line.machine.session }
+        if let request = presentations.bind(line.machine.presentationRoute, switching: line.machine.presentationSwitchPending) { line.send(request) }
+        if let transfer = line.machine.session?.transfer, let shown = transfer.shownAt, shown != announced {
             announced = shown
             AccessibilityNotification.Announcement(transfer.spoken).post()
         }
-        let pressed: String? = machine.press?.key
+        let pressed: String? = line.machine.press?.key
         if pressed != pending { pending = pressed }
-        if phase != machine.phase { phase = machine.phase }
-        let ring = machine.ringing
+        if phase != line.machine.phase { phase = line.machine.phase }
+        let ring = line.machine.ringing
         if ring != ringing { ringing = ring }
         let live = Set(ring.map(\.id))
         let now = Date()
         for (callId, at) in declinedEarly {
             if live.contains(callId) {
                 if !declined.contains(callId) { declined.insert(callId) }
-            } else if machine.calls[callId] != nil || now.timeIntervalSince(at) > 120 {
+            } else if line.machine.calls[callId] != nil || now.timeIntervalSince(at) > 120 {
                 declinedEarly[callId] = nil
             }
         }
@@ -450,13 +399,13 @@ final class CallController {
         micTask?.cancel()
         micTask = Task { [weak self] in
             let granted = await MicPermission.request()
-            guard let self, !Task.isCancelled, token == self.machine.micToken else { return }
+            guard let self, !Task.isCancelled, token == self.line.machine.micToken else { return }
             guard granted else {
-                self.apply(self.machine.diag("mic-failed", "permission=denied"))
-                self.apply(self.machine.micFailed(token: token, problem: .denied))
+                self.apply(self.line.machine.diag("mic-failed", "permission=denied"))
+                self.apply(self.line.machine.micFailed(token: token, problem: .denied))
                 return
             }
-            if let callId = self.machine.session?.callId, self.system?.audioReady(for: callId) == false {
+            if let callId = self.line.machine.session?.callId, self.system?.audioReady(for: callId) == false {
                 self.holdMic(token)
                 return
             }
@@ -466,13 +415,13 @@ final class CallController {
 
     private func holdMic(_ token: Int) {
         heldMic = token
-        apply(machine.diag("mic-held", "waiting for CallKit audio"))
+        apply(line.machine.diag("mic-held", "waiting for CallKit audio"))
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard let self, self.heldMic == token else { return }
             self.heldMic = nil
-            guard token == self.machine.micToken, self.session != nil else { return }
-            self.apply(self.machine.diag("mic-held", "no CallKit audio after 3 s, starting anyway"))
+            guard token == self.line.machine.micToken, self.session != nil else { return }
+            self.apply(self.line.machine.diag("mic-held", "no CallKit audio after 3 s, starting anyway"))
             self.startEngine(token)
         }
     }
@@ -480,24 +429,24 @@ final class CallController {
     private func startEngine(_ token: Int) {
         let startedAt = ProcessInfo.processInfo.systemUptime
         let capture = CallCapture(startedAt: startedAt, voice: CallVoiceModel.load())
-        capture.setMuted(machine.session?.muted ?? false)
+        capture.setMuted(line.machine.session?.muted ?? false)
         self.capture = capture
-        engine.setMuted(machine.session?.muted ?? false)
+        engine.setMuted(line.machine.session?.muted ?? false)
         do {
             try engine.start()
         } catch {
             self.capture = nil
             let problem: MicProblem = AudioDiag.problem(error)
-            apply(machine.diag("mic-failed", "start \(AudioDiag.error(error)) problem=\(problem.rawValue) ms=\(capture.ms(ProcessInfo.processInfo.systemUptime))"))
-            apply(machine.micFailed(token: token, problem: problem))
+            apply(line.machine.diag("mic-failed", "start \(AudioDiag.error(error)) problem=\(problem.rawValue) ms=\(capture.ms(ProcessInfo.processInfo.systemUptime))"))
+            apply(line.machine.micFailed(token: token, problem: problem))
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
         capture.captureStarted(inputRate: engine.inputRate, now: now)
         capture.setRoute(AudioSession.routeDescription)
         speaker = engine.outputIsSpeaker
-        apply(machine.diag("mic-open", "ms=\(capture.ms(now)) \(engine.summary)"))
-        apply(machine.diag("capture", "processor=AVAudioEngine ms=\(capture.ms(now))"))
+        apply(line.machine.diag("mic-open", "ms=\(capture.ms(now)) \(engine.summary)"))
+        apply(line.machine.diag("capture", "processor=AVAudioEngine ms=\(capture.ms(now))"))
     }
 
     private func closeMic() {
@@ -512,31 +461,31 @@ final class CallController {
 
     private func process(_ block: CaptureBlock) {
         guard let capture else { return }
-        let token = machine.micToken
+        let token = line.machine.micToken
         let events = capture.push(block.samples, rate: block.rate, guard: engine.echoGuard, now: ProcessInfo.processInfo.systemUptime)
         for event in events {
             guard self.capture === capture else { return }
             switch event {
             case .firstFrame:
-                apply(machine.micOpened(token: token))
+                apply(line.machine.micOpened(token: token))
             case .level(let level):
                 micLevel = level
             case .speechMaybe:
-                apply(machine.speechMaybe(playing: engine.isPlaying))
+                apply(line.machine.speechMaybe(playing: engine.isPlaying))
             case .speechGone:
-                apply(machine.speechGone())
+                apply(line.machine.speechGone())
             case .speechStart:
-                apply(machine.speechStarted(playing: engine.isPlaying))
+                apply(line.machine.speechStarted(playing: engine.isPlaying))
             case .speechFrames(let samples, let first):
-                apply(machine.speechFrames(samples, first: first))
+                apply(line.machine.speechFrames(samples, first: first))
             case .utterance(let wav):
-                apply(machine.utterance(wav, sound: capture.pipeline.phraseSound))
+                apply(line.machine.utterance(wav, sound: capture.pipeline.phraseSound))
             case .diag(let name, let detail):
-                apply(machine.diag(name, detail))
+                apply(line.machine.diag(name, detail))
             case .stall(let note):
-                apply(machine.micStalled(token: token, note: note))
+                apply(line.machine.micStalled(token: token, note: note))
             case .noAudio:
-                apply(machine.micFailed(token: token, problem: .noAudio))
+                apply(line.machine.micFailed(token: token, problem: .noAudio))
                 stopCapture()
             }
         }
@@ -552,12 +501,12 @@ final class CallController {
         guard session != nil else { return }
         capture?.rearm(now: ProcessInfo.processInfo.systemUptime)
         let flowing: Bool = (capture?.frames ?? 0) > 0
-        apply(machine.micRecovered(token: machine.micToken, flowing: flowing))
+        apply(line.machine.micRecovered(token: line.machine.micToken, flowing: flowing))
     }
 
     private func engineFailed(_ problem: MicProblem) {
         guard session != nil else { return }
-        apply(machine.micFailed(token: machine.micToken, problem: problem))
+        apply(line.machine.micFailed(token: line.machine.micToken, problem: problem))
         stopCapture()
     }
 
@@ -573,19 +522,19 @@ final class CallController {
     }
 
     private func tick() {
-        apply(machine.tick(now: Date(), playing: engine.isPlaying, userSpeaking: capture?.pipeline.inSpeech ?? false))
+        apply(line.machine.tick(now: Date(), playing: engine.isPlaying, userSpeaking: capture?.pipeline.inSpeech ?? false))
         engine.watch()
         engine.flushPlaybackReport()
         guard let capture, !engine.suspended else { return }
-        let token = machine.micToken
+        let token = line.machine.micToken
         for event in capture.watch(now: ProcessInfo.processInfo.systemUptime) {
             switch event {
             case .diag(let name, let detail):
-                apply(machine.diag(name, detail))
+                apply(line.machine.diag(name, detail))
             case .stall(let note):
-                apply(machine.micStalled(token: token, note: note))
+                apply(line.machine.micStalled(token: token, note: note))
             case .noAudio:
-                apply(machine.micFailed(token: token, problem: .noAudio))
+                apply(line.machine.micFailed(token: token, problem: .noAudio))
                 stopCapture()
             default:
                 break

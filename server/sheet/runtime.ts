@@ -14,7 +14,9 @@ export function sheetPolicy(nonce: string): string {
 }
 
 export function sheetTemplate(): string {
-  return sheetRuntime ??= readFileSync(SHEET_RUNTIME, "utf8").replace('"__CREW_LABELS__";', () => readFileSync(new URL("./labels.js", import.meta.url), "utf8"));
+  return sheetRuntime ??= readFileSync(SHEET_RUNTIME, "utf8")
+    .replace('"__CREW_LABELS__";', () => readFileSync(new URL("./labels.js", import.meta.url), "utf8"))
+    .replace('"__CREW_VIEWER__";', () => readFileSync(new URL("./viewer.js", import.meta.url), "utf8"));
 }
 
 export function serveSheetRuntime(res: ServerResponse, head: boolean): void {

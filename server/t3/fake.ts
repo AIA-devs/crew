@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { LaunchedThread, ModelSelection, T3Instance, PromptType, SecretAnswer, SecretStatus, SendOptions, SendOutcome, StartInput, StartResult, SteerFate, SteerOutcome, T3, T3Answer, T3BackgroundTask, T3Call, T3Compaction, T3ContextTokens, T3Continuation, T3Health, T3Helper, T3Image, T3Limit, T3Message, T3Origin, T3Prompt, T3Request, T3Run, T3Secret, T3Sender, T3SentText, T3Session, T3Step, T3Thread, T3TurnItem, WorkFolder } from "./types.ts";
-import { BUILT_IN_INSTANCES, groupSenders, helperOrder, IDLE_ITEMS, isTerminal, openItem, SEND_TO_USER, STEP_TYPES, T3ReadError, threadLink, toSecret } from "./types.ts";
+import { BUILT_IN_INSTANCES, groupSenders, helperOrder, IDLE_ITEMS, isTerminal, openItem, SEND_TO_USER, STEP_TYPES, T3ReadError, threadLink, toSecret, wantedSelection } from "./types.ts";
 
 type FakeThread = T3Thread & { projectRoot: string; launchedBy: string | null; parentThreadId: string | null; rootThreadId: string | null };
 type FakeRun = T3Run & { interruptReason: string | null; limit?: T3Limit | null; login?: boolean; steerInto?: string; instance?: string | null; messageId?: string; held?: boolean; continues?: string; cut?: "due" | "refused" };
@@ -62,6 +62,7 @@ export class FakeT3 implements T3 {
   readonly projectTitles = new Map<string, string>();
   failNextAddProject: string | null = null;
   instanceList: T3Instance[] | null = [...BUILT_IN_INSTANCES];
+  cachedProviderModels?: T3["cachedProviderModels"];
   readonly selectionSets: { threadId: string; selection: ModelSelection }[] = [];
   failNextSelection: string | null = null;
   now: () => Date;
@@ -125,9 +126,9 @@ export class FakeT3 implements T3 {
     return { ...view };
   }
 
-  ranOn(threadId: string): string | null {
+  ranOn(threadId: string, runId?: string): string | null {
     this.readCheck();
-    const runs = (this.runList.get(threadId) ?? []).filter((run) => run.status !== "queued" && !(run.status === "cancelled" && run.steerInto) && run.instance);
+    const runs = (this.runList.get(threadId) ?? []).filter((run) => (runId === undefined || run.runId === runId) && run.status !== "queued" && !(run.status === "cancelled" && run.steerInto) && run.instance);
     return runs[runs.length - 1]?.instance ?? null;
   }
 
@@ -482,7 +483,7 @@ export class FakeT3 implements T3 {
       throw new Error(message);
     }
     const threadId = this.createThread({ title: input.title, projectRoot: input.projectRoot, model: input.model, branch: input.branch ?? null, worktreePath: input.worktreeBase ? `/fake/worktrees/${input.branch ?? threadIdTail()}` : null });
-    if (input.model) this.threads.get(threadId)!.selection = { instanceId: input.provider || "claudeAgent", model: input.model, options: input.effort ? [{ id: "effort", value: input.effort }] : [] };
+    if (input.model) this.threads.get(threadId)!.selection = wantedSelection(input) ?? { instanceId: input.provider || "claudeAgent", model: input.model, options: [] };
     const runId = this.enqueueRun(threadId, input.message);
     if (this.failAfterStart) {
       const message = this.failAfterStart;
@@ -492,8 +493,8 @@ export class FakeT3 implements T3 {
     return { threadId, runId, link: this.link(threadId) };
   }
 
-  instances(): T3Instance[] | null {
-    return this.instanceList ? this.instanceList.map((instance) => ({ ...instance })) : null;
+  instances(_projectId?: string | null, includeDisabled = false): T3Instance[] | null {
+    return this.instanceList ? this.instanceList.filter((item) => includeDisabled || item.enabled !== false).map((instance) => ({ ...instance })) : null;
   }
 
   async setSelection(threadId: string, selection: ModelSelection): Promise<void> {

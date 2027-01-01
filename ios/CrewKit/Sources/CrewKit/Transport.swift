@@ -119,6 +119,9 @@ public final class URLSessionWebSocketTransport: WebSocketTransport, @unchecked 
         case .text(let text): outgoing = .string(text)
         case .data(let data): outgoing = .data(data)
         }
+        #if os(Linux)
+        try await task.send(outgoing)
+        #else
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             task.send(outgoing) { error in
                 if let error {
@@ -128,10 +131,18 @@ public final class URLSessionWebSocketTransport: WebSocketTransport, @unchecked 
                 }
             }
         }
+        #endif
     }
 
     public func receive() async throws -> TransportMessage {
         let task = try currentTask()
+        #if os(Linux)
+        switch try await task.receive() {
+        case .string(let text): return .text(text)
+        case .data(let data): return .data(data)
+        @unknown default: throw TransportError.failed("unsupported message")
+        }
+        #else
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<TransportMessage, Error>) in
             task.receive { result in
                 switch result {
@@ -146,6 +157,7 @@ public final class URLSessionWebSocketTransport: WebSocketTransport, @unchecked 
                 }
             }
         }
+        #endif
     }
 
     public func close() {

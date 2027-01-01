@@ -227,8 +227,25 @@ export class Directory {
     return Promise.all(this.others().map((env) => this.entry(env)));
   }
 
-  entry(env: Environment): Promise<ServerEntry> {
-    const cached = this.fresh(env.name);
+  async meetingDirectory() {
+    const peers = await Promise.all(this.others().map((env) => this.entry(env, true)));
+    const { environmentName, environments, source } = this.deps;
+    const local = {
+      name: environmentName ?? "This server",
+      url: environments.find((env) => env.name === environmentName)?.url ?? "",
+      local: true,
+      agents: source.agents().filter(({ id }) => !source.voiceChatOf(id)).map(({ id, name }) => ({ id, name, inCall: source.inCall(id) })),
+    };
+    return { servers: [local, ...peers.map((peer) => ({
+      name: peer.name, url: peer.url, local: false,
+      ...(isFailure(peer) ? { agents: [], error: "Server unavailable" } : {
+        agents: peer.agents.filter((agent) => !agent.voiceChatOf).map(({ id, name, inCall }) => ({ id, name, inCall })),
+      }),
+    }))] };
+  }
+
+  entry(env: Environment, refresh = false): Promise<ServerEntry> {
+    const cached = !refresh && this.fresh(env.name);
     if (cached) return Promise.resolve(cached);
     const running = this.pending.get(env.name);
     if (running) return running;

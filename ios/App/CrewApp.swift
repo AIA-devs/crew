@@ -39,6 +39,8 @@ struct RootView: View {
             .foregroundStyle(Palette.text)
             .tint(Palette.accent)
             #if !targetEnvironment(macCatalyst)
+            .safeAreaInset(edge: .top, spacing: 0) { CallBar() }
+            .accessibilityHidden(model.calls.coversScreen)
             .overlay {
                 CallOverlay()
             }

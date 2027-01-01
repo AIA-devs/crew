@@ -34,6 +34,22 @@ export function memberKey(seat: RoomSeat): string {
   return addressKey(seat.environment?.name, seat.agentId);
 }
 
+export function speakerLabel(floor: MeetingFloor, home?: string): string {
+  const active = floor.activeSpeaker;
+  const duplicate = floor.participants.some((p) => p.agentId !== active.agentId && p.name === active.name &&
+    p.environment?.name.toLowerCase() === active.environment?.name.toLowerCase());
+  const name = duplicate ? active.name + " (" + active.agentId + ")" : active.name;
+  return [name, active.environment?.name ?? home].filter(Boolean).join(" · ");
+}
+
+export function matchesFloor(floor: MeetingFloor, speaker: RoomSeat | undefined, version: number | undefined): boolean {
+  return version === floor.floorVersion && (!speaker || memberKey(speaker) === memberKey(floor.activeSpeaker));
+}
+
+export function currentLine(floor: MeetingFloor, line: TranscriptLine): boolean {
+  return matchesFloor(floor, line.speaker, line.floorVersion ?? (line.speaker ? floor.floorVersion : 1));
+}
+
 export type ScopeRow = {
   key: string;
   project: boolean;
@@ -97,7 +113,10 @@ export function meetingRoster(floor: MeetingFloor, host: string, home: string, a
     });
   }
   const rank = (m: MeetingMember) => m.active ? 0 : m.hand ?? members.length;
-  return members.sort((a, b) => rank(a) - rank(b));
+  return members.sort((a, b) => rank(a) - rank(b)).map((m) =>
+    members.some((other) => m !== other && m.name === other.name && m.server === other.server)
+      ? { ...m, name: m.name + " (" + m.agentId + ")" } : m
+  );
 }
 
 export function inviteChoices(floor: MeetingFloor, agents: AgentView[], servers: EnvironmentLink[], calls: Record<string, CallView>): MeetingChoice[] {
@@ -105,10 +124,13 @@ export function inviteChoices(floor: MeetingFloor, agents: AgentView[], servers:
   const busy = new Set(Object.values(calls).filter((c) => c.status === "active" || c.status === "ringing").map((c) => c.agentId));
   const options: MeetingChoice[] = [];
   const home = servers.find((s) => s.current)?.name ?? "This server";
+  const counts = new Map<string, number>();
+  for (const { name } of agents) counts.set(name, (counts.get(name) ?? 0) + 1);
   for (const agent of agents) {
     if (local.some((s) => s.agentId === agent.id)) continue;
     const inCall = busy.has(agent.id);
-    options.push({ key: "agent:" + agent.id, name: agent.name, detail: inCall ? "In another call" : home, agent, busy: inCall, to: { agentId: agent.id } });
+    const name = counts.get(agent.name)! > 1 ? agent.name + " (" + agent.id + ")" : agent.name;
+    options.push({ key: "agent:" + agent.id, name, detail: inCall ? "In another call" : home, agent, busy: inCall, to: { agentId: agent.id } });
   }
   for (const server of floor.scopes ? [] : servers) {
     if (server.current) continue;
@@ -126,4 +148,14 @@ export function captionAuthor(line: TranscriptLine, hostName: string): string {
   const speaker = line.speaker;
   if (!speaker) return hostName;
   return [speaker.name, speaker.environment?.name].filter(Boolean).join(" · ");
+}
+
+export function liveCaptions(transcript: TranscriptLine[], floor: MeetingFloor) {
+  const lines: { line: TranscriptLine; index: number }[] = [];
+  for (let index = transcript.length - 1; index >= 0 && lines.length < 2; index--) {
+    const line = transcript[index];
+    if (!currentLine(floor, line) || !line.text.trim()) continue;
+    lines.unshift({ line: line.speaker ? line : { ...line, speaker: floor.activeSpeaker }, index });
+  }
+  return lines;
 }

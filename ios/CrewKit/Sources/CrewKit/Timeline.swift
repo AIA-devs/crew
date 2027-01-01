@@ -111,6 +111,16 @@ extension CrewState {
         outbox.filter { $0.agentId == agentId && ($0.kind == .text || ($0.kind == .voice && $0.questionId == nil)) }
     }
 
+    public func visibleOutbox(chat: [OutboxItem], calls: [OutboxItem]) -> [OutboxItem] {
+        guard !calls.isEmpty else { return chat }
+        var known = Set(chat.map(\.clientId))
+        let pending = calls.filter { item in
+            guard known.insert(item.clientId).inserted else { return false }
+            return !messages(for: item.agentId).contains { $0.clientId == item.clientId }
+        }
+        return (chat + pending).sorted { $0.createdAt < $1.createdAt }
+    }
+
     public func isInCall(agentId: String) -> Bool {
         activeCall(agentId: agentId)?.status == .active
     }

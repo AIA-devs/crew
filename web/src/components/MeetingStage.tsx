@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { calls, type Session } from "../callSession.ts";
 import type { EnvironmentLink } from "../environments.ts";
-import { captionAuthor, inviteChoices, meetingRoster, memberKey, scopeRows } from "../meeting.ts";
+import { captionAuthor, inviteChoices, liveCaptions, meetingRoster, memberKey, scopeRows } from "../meeting.ts";
 import { pressTile, usePress } from "../roomSwitch.ts";
 import { PHASE_LABEL, type StagePhase } from "../stagePhase.ts";
 import { duration } from "../time.ts";
@@ -12,7 +12,7 @@ import { cls } from "../util.ts";
 import { CallText } from "./CallText.tsx";
 import { BirdTile, Hand, identity, MeetingPeople, type SelectMember } from "./MeetingPeople.tsx";
 import { PresentationPane, usePresentation } from "./PresentationPane.tsx";
-import { ChevronDownIcon, CloseIcon, HangupIcon, MaximizeIcon, MessageIcon, MicIcon, MicOffIcon, MinimizeIcon, MonitorIcon, UsersIcon, WaveformIcon } from "./icons.tsx";
+import { ChevronDownIcon, CloseIcon, HangupIcon, MaximizeIcon, MessageIcon, MicIcon, MicOffIcon, MinimizeIcon, MonitorIcon, PanelRightIcon, UsersIcon, WaveformIcon } from "./icons.tsx";
 
 type Props = {
   session: Session;
@@ -26,6 +26,7 @@ type Props = {
   warning: string;
   otherRing: { call: CallView; agentName: string } | null;
   minimize(): void;
+  showInfo?: () => void;
   hangup: RefObject<HTMLButtonElement | null>;
 };
 
@@ -34,8 +35,8 @@ function MeetingClock({ since }: { since: number }) {
   return <time className="meet-clock" aria-label="Call duration">{duration(now - since)}</time>;
 }
 
-function CaptionLines({ call, hostName, session }: Pick<Props, "call" | "hostName" | "session">) {
-  const lines = call.transcript.slice(-2);
+function CaptionLines({ call, floor, hostName, session }: Pick<Props, "call" | "floor" | "hostName" | "session">) {
+  const lines = liveCaptions(call.transcript, floor);
   const caption = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = caption.current;
@@ -48,8 +49,7 @@ function CaptionLines({ call, hostName, session }: Pick<Props, "call" | "hostNam
   }, [call.transcript]);
   return (
     <div className="meet-captions" role="log" aria-label="Transcript" ref={caption}>
-      {lines.map((line, i) => {
-        const index = call.transcript.length - lines.length + i;
+      {lines.map(({ line, index }) => {
         const silent = line.who === "agent" && session.unspoken.includes(index);
         return (
           <p key={index}>
@@ -80,7 +80,7 @@ function MeetingAlerts({ session, phase, warning, otherRing }: Pick<Props, "sess
   return warning ? <div role="alert" className="meet-alert">{warning}</div> : null;
 }
 
-export function MeetingStage({ session, call, floor, hostName, phase, agents, legs, servers, warning, otherRing, minimize, hangup }: Props) {
+export function MeetingStage({ session, call, floor, hostName, phase, agents, legs, servers, warning, otherRing, minimize, showInfo, hangup }: Props) {
   const [captions, setCaptions] = useState(true);
   const [panel, setPanel] = useState<"people" | "message" | null>(null);
   const [hidden, hide] = useState<string | null>(null);
@@ -177,7 +177,7 @@ export function MeetingStage({ session, call, floor, hostName, phase, agents, le
         {panel === "people" && <MeetingPeople members={members} scopes={scopes} choices={inviteChoices(floor, agents, servers, legs)} locked={locked} select={select} close={closePanel} />}
       </div>
       <MeetingAlerts session={session} phase={phase} warning={warning} otherRing={otherRing} />
-      {captions && <CaptionLines call={call} hostName={hostName} session={session} />}
+      {captions && <CaptionLines call={call} floor={floor} hostName={hostName} session={session} />}
       {panel === "message" && (
         <div className="meet-editor" ref={editor}>
           <CallText key={speaker.key} agentId={session.agentId} callId={locked ? null : call.id} name={identity(speaker)} floorVersion={floor.floorVersion} />
@@ -186,6 +186,11 @@ export function MeetingStage({ session, call, floor, hostName, phase, agents, le
       )}
       <div className="meet-title">
         <MeetingClock since={callSince(session, call)} />
+        {showInfo && (
+          <button type="button" className="meet-icon" onClick={showInfo} aria-label="Show sub-agents" title="Show sub-agents">
+            <PanelRightIcon size={20} />
+          </button>
+        )}
         {full && <WaveformIcon size={16} />}
         <span title={full ? "Active speaker" : undefined}>{full ? identity(speaker) : "Crew"}</span>
       </div>

@@ -169,6 +169,151 @@ for (const engine of ENGINES) {
       await app?.cleanup();
     });
 
+    test("a small off-centre diagram fills a narrow phone, stays put on focus, and refits on erase and resize", async () => {
+      const { page, frame, send, close } = await open(browser, base, true);
+      try {
+        await page.setViewportSize({ width: 320, height: 440 });
+        const svg = '<rect width="1200" height="750" fill="red" fill-opacity="0" stroke="none"/><circle/>' +
+          '<g transform="translate(902 603) scale(.4)" data-object="storage"><rect class="box" width="160" height="90"/><text x="80" y="45" class="t">Disk</text></g>';
+        const small = { id: "small", svg, at: 1 };
+        await send({ type: "init", rev: 1, sheet: sheetOf([small]) });
+        const button = frame.getByRole("button", { name: "Disk, storage" });
+        await button.waitFor();
+        assert.equal(await frame.getByRole("button").count(), 1);
+        const initial = (await button.boundingBox())!;
+        assert.ok(initial.width > 285 && initial.width <= 310, JSON.stringify(initial));
+        assert.ok(Math.abs(initial.x + initial.width / 2 - 160) < 1);
+        assert.ok(Math.abs(initial.y + initial.height / 2 - 220) < 1);
+        await button.click();
+        assert.equal(await button.getAttribute("aria-pressed"), "true");
+        const view = () => frame.locator("#stage").getAttribute("viewBox");
+        const original = await view();
+        const selection = { layer: "small", object: 2 };
+        await send({ type: "op", rev: 2, op: { kind: "focus", id: "small" }, selection });
+        await painted(frame, FRAME_MS);
+        assert.equal(await view(), original);
+        await send({ type: "op", rev: 3, op: { kind: "add", layer: { id: "far", at: 3, svg: '<path class="arrow" d="M5 5h90" stroke-width="8"/>' } }, selection });
+        await frame.getByRole("button", { name: /arrow/ }).waitFor({ state: "attached" });
+        assert.notEqual(await view(), original);
+        for (const [width, height] of [[320, 440], [1300, 360], [420, 230]]) {
+          await page.setViewportSize({ width, height });
+          await painted(frame, FRAME_MS);
+          const extents = await frame.locator('[role="button"], [data-crew="head"]').evaluateAll(nodes =>
+            nodes.map(node => node.getBoundingClientRect().toJSON()));
+          assert.ok(extents.every(b => b.x >= 0 && b.y >= 0 && b.right <= width && b.bottom <= height), JSON.stringify(extents));
+          assert.equal(await button.getAttribute("aria-pressed"), "true");
+        }
+        await send({ type: "op", rev: 4, op: { kind: "erase", ids: ["far"] }, selection });
+        await frame.getByRole("button", { name: /arrow/ }).waitFor({ state: "detached" });
+        assert.ok((await button.boundingBox())!.width > 340);
+        await send({ type: "op", rev: 5, op: { kind: "focus", id: null }, selection: null });
+        await painted(frame, FRAME_MS);
+        assert.equal(await button.getAttribute("aria-pressed"), "false");
+        await send({ type: "init", rev: 5, frozen: true, sheet: sheetOf([small]), selection });
+        await painted(frame, FRAME_MS);
+        assert.equal(await frame.getByRole("button").count(), 0);
+        assert.equal(await frame.locator("#crew-selection").isVisible(), false);
+      } finally {
+        await close();
+      }
+    });
+
+    test("transparent backdrops and hidden words cannot steal another object's tap or caption", async () => {
+      const { frame, send, close } = await open(browser, base);
+      try {
+        const svg = '<rect x="200" y="200" width="100" height="80" class="box" aria-label="First"/>' +
+          '<g data-object="step"><rect width="1200" height="750" fill="red" stroke="none" fill-opacity="0"/>' +
+          '<text> </text><g opacity="0.0"><text>Wrong</text></g><g fill-opacity="0"><text>Blank</text></g>' +
+          '<text x="400" y="200">Sh<tspan display="none">Wrong</tspan>own</text></g>';
+        await send({ type: "init", rev: 1, sheet: sheetOf([{ id: "shape", svg, at: 1 }]) });
+        const first = frame.getByRole("button", { name: "First, rect" });
+        await first.click({ timeout: FRAME_MS });
+        assert.equal(await first.getAttribute("aria-pressed"), "true");
+        assert.equal(await frame.getByRole("button", { name: "Shown, step" }).count(), 1);
+        assert.equal(await frame.getByRole("button").count(), 2);
+      } finally {
+        await close();
+      }
+    });
+
+    test("expanding after focus keeps the old object on-screen throughout the transition", async () => {
+      const { frame, close } = await open(browser, base);
+      try {
+        const samples = await frame.evaluate(async () => {
+          const receive = (msg: object) => (window as any).crewSheet.receive({ crewSheet: 1, ...msg });
+          const node = (id: string, x: number) => ({ id, svg: `<rect class="box" x="${x}" y="50" width="145" height="80"/>` });
+          receive({ type: "init", rev: 1, sheet: { kind: "drawing", layers: [node("a", 900)] } });
+          receive({ type: "op", rev: 2, op: { kind: "focus", id: "a" } });
+          await Promise.all(document.getAnimations().map(anim => anim.finished));
+          receive({ type: "op", rev: 3, op: { kind: "add", layer: node("b", 50) } });
+          const layer = document.querySelector<SVGGElement>('[data-layer="a"]')!;
+          const slide = layer.getAnimations()[0]!;
+          slide.pause();
+          return [0, .3, .6, 1].map(f => {
+            slide.currentTime = Number(slide.effect!.getTiming().duration) * f;
+            const r = layer.getBoundingClientRect();
+            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+          });
+        });
+        assert.ok(samples.every(b => b.left > 0 && b.top > 0 && b.right < 1100 && b.bottom < 700), JSON.stringify(samples));
+        assert.ok(samples[0]!.width > 5 * samples.at(-1)!.width, JSON.stringify(samples));
+      } finally {
+        await close();
+      }
+    });
+
+    test("on a narrow screen the keyboard outline leaves the vertical link caption clear", async () => {
+      const { page, frame, send, close } = await open(browser, base);
+      try {
+        await page.setViewportSize({ width: 304, height: 266 });
+        const svg = new VisualLibrary(app.fx.home).render("grid", {
+          nodes: { 2: "Job", 4: "Queue", 5: "Online?", 6: "Print", 9: "Receipt" },
+          links: [[2, 5, "Send"], [5, 4, "No"], [5, 6, "Yes"], [6, 9, "Done"]],
+        });
+        await send({ type: "init", rev: 1, sheet: sheetOf([{ id: "route", svg, at: 1 }]) });
+        await frame.getByRole("button", { name: "Job, node 2" }).waitFor();
+        await page.keyboard.press("Tab");
+        const ring = (await frame.locator("#crew-focus").boundingBox())!;
+        const caption = (await frame.getByText("Send", { exact: true }).boundingBox())!;
+        assert.ok(ring.y + ring.height + 2 <= caption.y, JSON.stringify({ ring, caption }));
+      } finally {
+        await close();
+      }
+    });
+
+    test("the offline bundle sends only revision and object references on body, arrow and keyboard input", async () => {
+      const page = await browser.newPage({ offline: true, hasTouch: true, viewport: { width: 320, height: 260 } });
+      try {
+        await page.goto(DRAWING_PAGE.href);
+        const library = new VisualLibrary(app.fx.home);
+        const svg = library.render("decision", { x: 200, y: 170, label: "Ready?" }) +
+          library.render("flow", { x: 402, y: 242, w: 168 });
+        const layer = { id: "gate", svg, at: 1 };
+        await page.evaluate(sheet => {
+          const messages: object[] = [];
+          const crewDrawing = { postMessage: (msg: object) => messages.push(msg) };
+          Object.assign(window, { messages, webkit: { messageHandlers: { crewDrawing } } });
+          (window as any).crewSheet.receive({ crewSheet: 1, type: "init", rev: 8, sheet });
+        }, sheetOf([layer]));
+        const gate = page.getByRole("button", { name: "Ready?, decision" });
+        const box = (await gate.boundingBox())!;
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height * .18);
+        assert.equal(await gate.getAttribute("aria-pressed"), "true");
+        const line = page.getByRole("button", { name: /flow/ });
+        const arrow = (await line.boundingBox())!;
+        await page.touchscreen.tap(arrow.x + arrow.width / 2, arrow.y + 7);
+        assert.equal(await line.getAttribute("aria-pressed"), "true");
+        assert.ok(await line.evaluate(el => document.activeElement === el));
+        await gate.focus();
+        await page.keyboard.press("Space");
+        await page.keyboard.press("Escape");
+        const picked = (object: number | null) => ({ crewSheet: 1, type: "select", rev: 8, layer: object === null ? null : "gate", object });
+        assert.deepEqual(await page.evaluate(() => (window as any).messages), [picked(0), picked(3), picked(0), picked(null)]);
+      } finally {
+        await page.close();
+      }
+    });
+
     test("the bundled drawing opens offline and handles snapshots and updates at phone and desktop widths", async () => {
       const library = new VisualLibrary(app.fx.home);
       const grid = library.render("grid", { nodes: { 1: "App", 3: "API" }, links: [[1, 3, "Read"], [3, 1, "Reply"]] });
@@ -202,13 +347,15 @@ for (const engine of ENGINES) {
       }
     });
 
-    test("its own walk drops every render bomb of the review that the server refuses, and paints at once", async () => {
+    test("its own walk drops every render bomb of the review that the server refuses, and paints at once", async t => {
       const view = await open(browser, base);
       try {
         for (const [name, svg] of [...RENDER_BOMBS, ...STRUCTURE_BOMBS]) {
           assert.equal(checkSvg(svg).ok, false, name);
+          const start = performance.now();
           await view.send({ type: "init", sheet: sheetOf([{ id: "l1", svg, at: 0 }, { id: "l2", svg, at: 0 }]), animate: true, theme: THEME });
           assert.equal(await painted(view.frame, FRAME_MS), true, `${name}: no frame in ${FRAME_MS} ms`);
+          if (name.endsWith("arrows")) t.diagnostic(`${name} to two frames: ${Math.round(performance.now() - start)} ms`);
           const seen = await rendered(view.frame);
           assert.deepEqual(seen.names.filter((tag) => !ALLOWED.has(tag)), [], name);
           assert.deepEqual(seen.attributes.filter((attr) => attr === "filter" || attr.startsWith("on")), [], name);
@@ -221,6 +368,57 @@ for (const engine of ENGINES) {
         }
       } finally {
         await view.close();
+      }
+    });
+
+    test("a phone limits overdraw on coincident arrows and keeps all targets selectable", async () => {
+      const { frame, page, send, close } = await open(browser, base);
+      try {
+        await page.setViewportSize({ width: 320, height: 266 });
+        const svg = '<path class="arrow2 hl dash" d="M0 0h9"/>'.repeat(320);
+        assert.deepEqual(checkSvg(svg), { ok: true });
+        await send({ type: "init", rev: 1, sheet: sheetOf([{ id: "links", svg, at: 0 }]) });
+        assert.ok(await painted(frame, FRAME_MS));
+        const counts = () => frame.evaluate(() => {
+          const drawn = (selector: string) => Array.from(document.querySelectorAll(selector))
+            .filter(el => Number(getComputedStyle(el).strokeOpacity) > 0).length;
+          return { lines: drawn(".arrow2"), heads: drawn('[data-crew="head"] path') };
+        });
+        const visible = await counts();
+        assert.ok(visible.lines > 0 && visible.lines <= 10, JSON.stringify(visible));
+        assert.equal(visible.heads, 2 * visible.lines);
+        const links = frame.getByRole("button");
+        assert.equal(await links.count(), 320);
+        const under = links.nth(10);
+        await under.focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await under.getAttribute("aria-pressed"), "true");
+        const outline = await frame.locator("#crew-selection").boundingBox();
+        assert.ok(outline && outline.height > 150 && outline.width > 280);
+        await page.mouse.click(160, 133);
+        assert.equal(await links.last().getAttribute("aria-pressed"), "true");
+        assert.deepEqual(await frame.locator("#crew-selection").boundingBox(), outline);
+        await send({ type: "theme", theme: { ink: "rgba(255,0,0,.2)" } });
+        assert.ok(await painted(frame, FRAME_MS));
+        assert.deepEqual(await counts(), { lines: 320, heads: 640 });
+        await send({ type: "theme", theme: THEME });
+        assert.ok(await painted(frame, FRAME_MS));
+        assert.deepEqual(await counts(), visible);
+      } finally {
+        await close();
+      }
+    });
+
+    test("each repeated path still counts against the dash budget", async () => {
+      const { frame, send, close } = await open(browser, base);
+      try {
+        const svg = '<path stroke-dasharray="1 1" d="M0 0h1000"/>'.repeat(60);
+        await send({ type: "init", rev: 1, sheet: sheetOf([{ id: "paths", svg, at: 0 }]) });
+        assert.ok(await painted(frame, FRAME_MS));
+        const patterns = await frame.locator("#crew-layers path").evaluateAll(els => els.map(el => getComputedStyle(el).strokeDasharray !== "none"));
+        assert.deepEqual(patterns, Array.from({ length: 60 }, (_, i) => i < 40));
+      } finally {
+        await close();
       }
     });
 
@@ -257,14 +455,16 @@ for (const engine of ENGINES) {
       }
     });
 
-    test("it keeps at most 4 000 elements of a sheet, at init, on add and on replace", async () => {
+    test("it keeps at most 4 000 elements of a sheet, at init, on add and on replace", async t => {
       const view = await open(browser, base);
       try {
         const full = '<rect width="5" height="5"/>'.repeat(400);
         const layers = Array.from({ length: 12 }, (_, index) => ({ id: `l${index}`, svg: full, at: 0 }));
         const total = () => view.frame.evaluate(() => document.querySelectorAll("#crew-layers > g *").length);
+        const start = performance.now();
         await view.send({ type: "init", sheet: sheetOf(layers), animate: false, theme: THEME });
         assert.equal(await painted(view.frame, FRAME_MS), true);
+        t.diagnostic(`4,000 overlapping rectangles to two frames: ${Math.round(performance.now() - start)} ms`);
         assert.equal(await total(), 4000);
         await view.send({ type: "op", op: { kind: "add", layer: { id: "more", svg: full, at: 0 } } });
         assert.equal(await total(), 4000);
@@ -280,6 +480,70 @@ for (const engine of ENGINES) {
         assert.equal(await total(), 4000);
       } finally {
         await view.close();
+      }
+    });
+
+    test("coincident opaque shapes share paint but keep all accessible targets and original order", async t => {
+      const { frame, send, close } = await open(browser, base);
+      try {
+        const full = '<rect width="5" height="5"/>'.repeat(400);
+        const layers = Array.from({ length: 10 }, (_, index) => ({ id: `l${index}`, svg: full, at: 1 }));
+        const start = performance.now();
+        await send({ type: "init", rev: 1, sheet: sheetOf(layers) });
+        assert.ok(await painted(frame, FRAME_MS));
+        t.diagnostic(`4,000 live targets to two frames: ${Math.round(performance.now() - start)} ms`);
+        const report = await frame.evaluate(() => {
+          const nodes = Array.from(document.querySelectorAll<SVGRectElement>('#crew-layers rect[role="button"][tabindex="0"]'));
+          return {
+            count: nodes.length,
+            painted: nodes.filter(node => Number(getComputedStyle(node).strokeOpacity) > 0).length,
+            top: document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.getAttribute("aria-label"),
+            width: nodes[0]?.getBoundingClientRect().width
+          };
+        });
+        assert.equal(report.count, 4000);
+        assert.ok(report.painted >= 10 && report.painted <= 100, JSON.stringify(report));
+        assert.equal(report.top, "l9 400, rect");
+        assert.ok(report.width > 400, JSON.stringify(report));
+        const bottom = frame.locator('[aria-label="l0 5, rect"]');
+        await bottom.focus();
+        await frame.page().keyboard.press("Enter");
+        assert.equal(await bottom.getAttribute("aria-pressed"), "true");
+        assert.ok(await frame.locator("#crew-selection").isVisible());
+      } finally {
+        await close();
+      }
+    });
+
+    test("reused layers preserve alpha, distinct ink, transforms and sanitization", async () => {
+      const { frame, send, close } = await open(browser, base);
+      try {
+        const faded = '<circle cx="160" cy="90" r="32" fill="#345" fill-opacity="0.3"/>';
+        const colored = '<rect x="200" width="40" height="30" stroke="rgba(90,40,60,0.5)"/>';
+        const different = Array.from({ length: 20 }, (_, i) => `<rect x="${300 + i * 40}" width="38" height="30"/>`).join("");
+        const svg = faded.repeat(10) + colored.repeat(10) + different + '<g transform="translate(20,30)"><text onload="bad()">End</text></g>';
+        await send({ type: "init", rev: 1, sheet: sheetOf(["one", "one", "two"].map(id => ({ id, svg, at: 1 }))) });
+        assert.ok(await painted(frame, FRAME_MS));
+        assert.equal(await frame.locator("#crew-layers > g").count(), 2);
+        assert.equal(await frame.locator("#crew-layers [onload], #crew-layers [stroke-opacity='0']").count(), 0);
+        assert.equal(await frame.getByRole("button").count(), 82);
+        assert.equal(await frame.locator('circle[fill-opacity="0.3"]').count(), 20);
+        const labels = await frame.getByText("End", { exact: true }).evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
+        assert.equal(labels.length, 2);
+        assert.ok(labels.every(b => b.x >= 0 && b.y >= 0 && b.width > 0 && b.right <= 1100 && b.bottom <= 700), JSON.stringify(labels));
+        const stacked = '<rect width="100" height="80" stroke-opacity="1"/>'.repeat(12);
+        await send({ type: "init", rev: 2, sheet: sheetOf([{ id: "color", svg: stacked, at: 2 }]) });
+        const lines = frame.locator('[data-layer="color"] rect[stroke-opacity="1"]');
+        await lines.first().waitFor();
+        assert.ok(await lines.count() < 12);
+        await send({ type: "theme", theme: { ink: "rgba(255,0,0,.2)" } });
+        await painted(frame, FRAME_MS);
+        assert.equal(await lines.count(), 12);
+        await send({ type: "theme", theme: THEME });
+        await painted(frame, FRAME_MS);
+        assert.ok(await lines.count() < 12);
+      } finally {
+        await close();
       }
     });
 
@@ -401,7 +665,7 @@ for (const engine of ENGINES) {
         const storm = view.frame.locator('[data-layer="storm"]');
         assert.equal(await storm.locator("text").textContent(), "99");
         assert.equal(await storm.locator("path.arrow").count(), 350);
-        assert.equal(await view.frame.locator('[data-layer="l0"]').evaluate((g) => (g as SVGElement).style.opacity), "0.25");
+        assert.equal(await view.frame.locator('[data-layer="l0"]').evaluate((g) => (g as SVGElement).style.opacity), "0.56");
       } finally {
         await view.close();
       }
@@ -508,7 +772,7 @@ for (const engine of ENGINES) {
         const sizes = await view.frame.evaluate(() => Array.from(document.querySelectorAll("#crew-layers text")).map((element) => getComputedStyle(element).fontSize));
         assert.deepEqual(sizes, ["38px", "32px", "38px"]);
         const dimmed = () => view.frame.evaluate(() => Array.from(document.querySelectorAll("#crew-layers > g")).map((group) => Number(getComputedStyle(group).opacity)));
-        assert.deepEqual(await dimmed(), [1, 0.25]);
+        assert.deepEqual(await dimmed(), [1, 0.56]);
         await view.send({ type: "op", op: { kind: "add", layer: { id: "c", svg: '<circle cx="900" cy="300" r="40"/>', at: 0 } } });
         await new Promise((resolve) => setTimeout(resolve, 600));
         assert.deepEqual(await dimmed(), [1, 1, 1]);

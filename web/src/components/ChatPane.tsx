@@ -2,15 +2,16 @@ import { type DragEvent, useEffect, useRef, useState } from "react";
 import { addFiles } from "../attachments.ts";
 import type { ConnState, Outgoing } from "../client.ts";
 import { calls as callSessions, type Session } from "../callSession.ts";
+import { browsingOnly } from "../environments.ts";
 import { duration } from "../time.ts";
 import { callSince, otherDeviceCall } from "../transfer.ts";
-import type { ActivityKind, AgentView, Attachment, CallView, Message, Phase, ReplyRef } from "../types.ts";
+import type { AgentView, Attachment, CallView, Message, Phase, ReplyRef } from "../types.ts";
 import { useNow } from "../useNow.ts";
 import { agentDot, attentionOf, cls, count, safeUrl, statusLabel } from "../util.ts";
 import { ActivityTag, activityOf } from "./Activity.tsx";
 import { agendaCount } from "./Agenda.tsx";
 import { Avatar } from "./Avatar.tsx";
-import { CallBar, markCallOrigin } from "./CallStage.tsx";
+import { markCallOrigin } from "./CallStage.tsx";
 import { Composer } from "./Composer.tsx";
 import { ChevronLeftIcon, ExternalIcon, PanelRightIcon, PhoneIcon } from "./icons.tsx";
 import { MessageList } from "./MessageList.tsx";
@@ -42,11 +43,9 @@ export function ChatPane({
   outbox,
   calls,
   session,
+  inCall,
   sessionCall,
-  sessionAgentName,
-  sessionActivity,
   phase,
-  minimized,
   liveCall,
   narrow,
   rightOpen,
@@ -63,7 +62,6 @@ export function ChatPane({
   onVoiceAnswer,
   onRetry,
   onCall,
-  onMaximize,
   scrollRequest,
   attentive
 }: {
@@ -72,11 +70,9 @@ export function ChatPane({
   outbox: Outgoing[];
   calls: Record<string, CallView>;
   session: Session | null;
+  inCall: boolean;
   sessionCall: CallView | null;
-  sessionAgentName: string;
-  sessionActivity: ActivityKind | null;
   phase: Phase | undefined;
-  minimized: boolean;
   liveCall: CallView | null;
   narrow: boolean;
   rightOpen: boolean;
@@ -93,14 +89,12 @@ export function ChatPane({
   onVoiceAnswer: (questionId: string, data: ArrayBuffer, mime: string) => void;
   onRetry: (clientId: string) => void;
   onCall: (from: Element | null) => void;
-  onMaximize: () => void;
   scrollRequest: number;
   attentive: boolean;
 }) {
   const link = safeUrl(agent.link);
-  const inCall = !!session && session.agentId === agent.id;
   const dot = agentDot(agent, inCall);
-  const strip = otherDeviceCall(liveCall, session);
+  const strip = browsingOnly ? null : otherDeviceCall(liveCall, session);
   const activity = inCall ? null : activityOf(agent);
   const parts = statusParts(agent, !!activity);
   const agenda = agendaCount(agent);
@@ -183,7 +177,7 @@ export function ChatPane({
           </button>
           <div className="phone-head-tools">
             {conn !== "open" && <ConnIndicator conn={conn} />}
-            <button type="button" className="icon-btn accent call-btn" onClick={(e) => onCall(e.currentTarget)} disabled={!!session || !!liveCall} aria-label={`Call ${agent.name}`} title={`Call ${agent.name}`}>
+            <button type="button" className="icon-btn accent call-btn" onClick={(e) => onCall(e.currentTarget)} disabled={browsingOnly || !!session || !!liveCall} aria-label={`Call ${agent.name}`} title={`Call ${agent.name}`}>
               <PhoneIcon size={22} strokeWidth={2} />
             </button>
             <button type="button" className="avatar-btn" onClick={onInfo} aria-label={agenda > 0 ? `About ${agent.name}, ${agendaText}` : `About ${agent.name}`}>
@@ -220,15 +214,6 @@ export function ChatPane({
           </button>
         </header>
       )}
-      <CallBar
-        session={minimized ? session : null}
-        agentName={sessionAgentName}
-        call={sessionCall}
-        phase={phase}
-        activity={sessionActivity}
-        offline={conn !== "open"}
-        onMaximize={onMaximize}
-      />
       <div className={cls("call-strip-wrap", stripShown && "is-open")}>
         {strip && (
           <div className="call-strip" role="status">
@@ -255,6 +240,7 @@ export function ChatPane({
         calls={calls}
         online={conn === "open"}
         session={session}
+        inCall={inCall}
         phase={phase}
         onAnswer={onAnswer}
         onVoiceAnswer={onVoiceAnswer}
@@ -268,7 +254,7 @@ export function ChatPane({
         agentId={agent.id}
         agentName={agent.name}
         showCall={!narrow}
-        callDisabled={!!session || !!liveCall}
+        callDisabled={browsingOnly || !!session || !!liveCall}
         focusRequest={focusRequest}
         onSend={onSend}
         onVoice={onVoice}

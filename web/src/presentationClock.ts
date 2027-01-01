@@ -21,7 +21,10 @@ export class PresentationClock {
   }
 
   cancel(callId: string) {
-    if (this.route?.callId === callId) this.reset();
+    if (this.route?.callId !== callId) return;
+    const floorVersion = this.pending.length ? this.route.floorVersion : undefined;
+    this.reset();
+    return floorVersion;
   }
 
   reconcile(calls: Record<string, { floor?: { floorVersion: number }; status: string }>) {

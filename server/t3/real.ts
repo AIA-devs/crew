@@ -10,7 +10,25 @@ import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { type LaunchedThread, type ModelSelection, sameSelection, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type SteerFate, type SteerOutcome, type T3, type T3Answer, type T3BackgroundTask, type T3Call, type T3Compaction, type T3ContextTokens, type T3Continuation, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Origin, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3SentText, type T3Session, type T3Step, type T3Thread, type T3TurnItem, wantedSelection, type WorkFolder } from "./types.ts";
+import { type LaunchedThread, type ModelSelection, MODEL_NOT_SENT, selectionOf, type SecretAnswer, type SendOptions, type SendOutcome, type StartInput, type StartResult, type SteerFate, type SteerOutcome, type T3, type T3Answer, type T3BackgroundTask, type T3Call, type T3Compaction, type T3ContextTokens, type T3Continuation, type T3Health, type T3Helper, type T3Image, type T3Instance, parseInstances, type T3Limit, type T3Message, type T3Origin, type T3Prompt, type T3Request, type T3Run, type T3Secret, type T3Sender, type T3SentText, type T3Session, type T3Step, type T3Thread, type T3TurnItem, wantedSelection, type WorkFolder } from "./types.ts";
+
+type RoutingSettings = {
+  projectSettingsFolded?: boolean;
+  projectSettingsOverrides?: Record<string, { defaultModelSelection?: unknown }>;
+  defaultModelSelection?: unknown;
+};
+
+function projectSelection(settings: RoutingSettings, projectId: string | null, legacy: ModelSelection | null): ModelSelection | null {
+  const local = projectId ? settings.projectSettingsOverrides?.[projectId] : undefined;
+  if (local?.defaultModelSelection === null) return null;
+  const preferred = local && Object.hasOwn(local, "defaultModelSelection") ? selectionOf(local.defaultModelSelection)
+    : settings.projectSettingsFolded ? undefined : legacy;
+  const enabled = parseInstances(settings, path => path, projectId);
+  for (const choice of [preferred, selectionOf(settings.defaultModelSelection)]) {
+    if (choice && enabled.some(i => i.id === choice.instanceId && !i.hiddenModels?.includes(choice.model))) return choice;
+  }
+  return null;
+}
 
 const SEND_WAIT_MS = 3_000;
 const SEND_POLL_MS = 50;
@@ -70,8 +88,8 @@ export class RealT3 implements T3 {
     return this.reader.latestRun(threadId);
   }
 
-  ranOn(threadId: string): string | null {
-    return this.reader.ranOn(threadId);
+  ranOn(threadId: string, runId?: string): string | null {
+    return this.reader.ranOn(threadId, runId);
   }
 
   ranInstances(threadId: string): string[] {
@@ -174,6 +192,11 @@ export class RealT3 implements T3 {
     return this.reader.projectIdForRoot(root);
   }
 
+  projectRoutes() {
+    const settings = this.readSettings();
+    return this.reader.projectRoutes((id, legacy) => settings ? projectSelection(settings, id, legacy) : null);
+  }
+
   projectRootForThread(threadId: string): string | null {
     return this.reader.projectRootForThread(threadId);
   }
@@ -231,14 +254,26 @@ export class RealT3 implements T3 {
     return this.reader.link(threadId);
   }
 
-  instances(): T3Instance[] | null {
-    let settings: unknown;
+  private readSettings(): RoutingSettings | null {
     try {
-      settings = JSON.parse(readFileSync(this.settingsFile, "utf8"));
+      return JSON.parse(readFileSync(this.settingsFile, "utf8"));
     } catch {
       return null;
     }
-    return parseInstances(settings, (path) => resolve(path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path));
+  }
+
+  instances(projectId?: string | null, includeDisabled = false): T3Instance[] | null {
+    const settings = this.readSettings();
+    if (!settings) return null;
+    return parseInstances(settings, (path) => resolve(path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path), projectId, includeDisabled);
+  }
+
+  cachedProviderUsage() {
+    return this.organizer.cachedProviderUsage();
+  }
+
+  cachedProviderModels() {
+    return this.organizer.cachedProviderModels();
   }
 
   setSelection(threadId: string, selection: ModelSelection): Promise<void> {
@@ -246,16 +281,12 @@ export class RealT3 implements T3 {
   }
 
   defaultSelection(projectRoot: string): ModelSelection | null {
-    let project: ModelSelection | null = null;
+    const settings = this.readSettings();
+    if (!settings) return null;
     try {
-      project = this.reader.projectDefaultSelection(projectRoot);
-    } catch {
-      return null;
-    }
-    if (project) return project;
-    try {
-      const settings = JSON.parse(readFileSync(this.settingsFile, "utf8")) as { defaultModelSelection?: ModelSelection | null };
-      return settings.defaultModelSelection ?? null;
+      const id = this.reader.projectIdForRoot(projectRoot);
+      const legacy = settings.projectSettingsFolded ? null : this.reader.projectDefaultSelection(projectRoot);
+      return projectSelection(settings, id, legacy);
     } catch {
       return null;
     }
@@ -275,8 +306,8 @@ export class RealT3 implements T3 {
         createError = `thread.create: ${(error as Error).message}`;
       }
     }
-    const fallback = await this.startWithCli(input, wanted);
-    return createError ? { ...fallback, selectionError: [createError, fallback.selectionError].filter(Boolean).join("; ") } : fallback;
+    const fallback = await this.startWithCli(input);
+    return createError ? { ...fallback, selectionError: createError } : fallback;
   }
 
   async forkThread(sourceThreadId: string, title: string): Promise<string> {
@@ -357,24 +388,15 @@ export class RealT3 implements T3 {
     await git(projectRoot, ["branch", "-D", "--", branch]).catch(() => {});
   }
 
-  private async startWithCli(input: StartInput, wanted: ModelSelection | null): Promise<StartResult> {
-    const viaDefault = wanted !== null && sameSelection(wanted, this.defaultSelection(input.projectRoot));
-    const result = await this.cli.startThread(viaDefault ? { ...input, model: undefined, provider: undefined } : input);
-    let selectionError: string | undefined;
-    if (wanted && !viaDefault) {
-      try {
-        await this.organizer.setModelSelection(result.threadId, wanted);
-      } catch (error) {
-        selectionError = (error as Error).message;
-      }
-    }
+  private async startWithCli(input: StartInput): Promise<StartResult> {
+    const result = await this.cli.startThread(input);
     let runId = result.runId;
     if (!runId) {
       try {
         runId = this.reader.latestRun(result.threadId)?.runId ?? "";
       } catch {}
     }
-    return { threadId: result.threadId, runId, link: result.link ?? this.reader.link(result.threadId), ...(selectionError ? { selectionError } : {}) };
+    return { threadId: result.threadId, runId, link: result.link ?? this.reader.link(result.threadId) };
   }
 
   private async runStatusFor(threadId: string, messageId: string): Promise<{ runId: string; status: string } | null> {
@@ -416,11 +438,21 @@ export class RealT3 implements T3 {
         if (placed) return images.length > 0 ? { ...placed, attached: outcome.attached, ...(attachError ? { attachError } : {}) } : placed;
         throw new T3OrganizeError(`message.dispatch: T3 accepted the message but shows no run for it after ${SEND_WAIT_MS / 1000} s`);
       } catch (error) {
+        if (error instanceof T3RefusedError && modelSelection) throw new T3NotSentError(MODEL_NOT_SENT);
         if (!(error instanceof T3NotSentError) && !(error instanceof T3RefusedError)) {
           const placed = await this.placement(threadId, messageId, steer, SENT_CHECK_MS);
           if (placed) return placed;
           throw error;
         }
+      }
+    }
+    if (!steer && opts.modelSelection) {
+      let selected: ModelSelection | null | undefined;
+      try {
+        selected = this.reader.thread(threadId)?.selection;
+      } catch {}
+      if (!selected || selected.instanceId !== opts.modelSelection.instanceId || selected.model !== opts.modelSelection.model) {
+        throw new T3NotSentError(MODEL_NOT_SENT);
       }
     }
     const result = await this.cli.send(threadId, message);

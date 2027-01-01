@@ -80,7 +80,11 @@ final class DeskSession {
                     sendPresence()
                 }
             }
-        case .audio, .stopAudio, .moved, .server:
+        case .server:
+            sent = nil
+            status = nil
+            alerts = DeskAlerts()
+        case .audio, .stopAudio, .moved:
             break
         }
     }

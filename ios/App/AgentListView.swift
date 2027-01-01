@@ -29,20 +29,35 @@ enum CrewRoute: Hashable {
 struct AgentListView: View {
     @Environment(CrewModel.self) private var model
     @State private var showSettings: Bool = false
+    @State private var requestedServer: URL?
     @State private var showSendTo: Bool = false
     @State private var showNewAgent: Bool = false
     @State private var path: [CrewRoute] = []
+    #if targetEnvironment(macCatalyst)
+    @Environment(MacRouter.self) private var router
+    #endif
 
     var body: some View {
         navigation
             .onChange(of: path) { old, new in
                 syncOpenChat(old: CrewRoute.openChat(in: old), new: CrewRoute.openChat(in: new))
             }
+            .onChange(of: model.serverURL) { _, _ in
+                path = []
+            }
             .onChange(of: model.calls.chatRequest, initial: true) { _, request in
                 if let request {
-                    path = [.chat(request.agentId)]
-                    model.questionRequest = request.questionId.map { CardLink(agentId: request.agentId, questionId: $0) }
                     model.calls.chatRequest = nil
+                    if let socket = request.socket, socket != model.serverURL {
+                        #if targetEnvironment(macCatalyst)
+                        router.beforeServerChange { model.openCallChat(request) }
+                        #else
+                        model.openCallChat(request)
+                        #endif
+                    } else {
+                        path = [.chat(request.agentId)]
+                        model.questionRequest = request.questionId.map { CardLink(agentId: request.agentId, questionId: $0) }
+                    }
                 }
             }
             .overlay {
@@ -57,9 +72,18 @@ struct AgentListView: View {
                     showSettings = true
                 }
             }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
-                    .environment(model)
+            .sheet(isPresented: $showSettings, onDismiss: changeServerIfNeeded) {
+                SettingsView { url in
+                    #if targetEnvironment(macCatalyst)
+                    if router.filesShown {
+                        requestedServer = url
+                        showSettings = false
+                        return
+                    }
+                    #endif
+                    model.moveServer(to: url)
+                }
+                .environment(model)
             }
             .sheet(isPresented: $showNewAgent) {
                 NewAgentSheet { (agentId: String) in
@@ -111,6 +135,14 @@ struct AgentListView: View {
                     destination(route)
                 }
         }
+        #endif
+    }
+
+    private func changeServerIfNeeded() {
+        #if targetEnvironment(macCatalyst)
+        guard let requestedServer else { return }
+        self.requestedServer = nil
+        router.beforeServerChange { model.moveServer(to: requestedServer) }
         #endif
     }
 
@@ -229,7 +261,6 @@ struct ChatListScreen: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
-                    CallBar()
                     ConnectionBanner()
                 }
             }
@@ -261,6 +292,10 @@ struct ChatListScreen: View {
             if !page.searching {
                 #if !targetEnvironment(macCatalyst)
                 header(page)
+                MeetingsEntry()
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 environmentRow
                 #endif
                 inboxRow(inbox)
@@ -444,7 +479,7 @@ struct ChatListScreen: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
         }
-        if model.state.isLive && !model.state.usage.isEmpty {
+        if model.state.isLive {
             ToolbarItem(placement: .topBarLeading) {
                 UsageIndicators(width: barLeading)
             }

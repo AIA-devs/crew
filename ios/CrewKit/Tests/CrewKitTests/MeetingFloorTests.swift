@@ -11,6 +11,130 @@ final class MeetingFloorTests: CallTransferCase {
         return entry
     }
 
+    func testOnlyTheLocalSpeakerGetsTheLiveChatIndicator() {
+        var state = CrewState()
+        state.apply(.snapshot(agents: crew, messages: [:]))
+        state.apply(.call(floorCall(1)))
+        XCTAssertTrue(state.isInCall(agentId: "rvn"))
+        var next = floorCall(2)
+        let bird = RoomSeat(agentId: "eth", name: "Ethflow", state: .here)
+        next.floor?.activeSpeaker = bird
+        next.floor?.participants = [bird]
+        state.apply(.call(next))
+        XCTAssertEqual(state.agentRows().filter { $0.dot == .call }.map(\.id), ["eth"])
+        XCTAssertEqual(state.statusLine(agentId: "eth")?.text, "In a call")
+        XCTAssertFalse(state.isInCall(agentId: "rvn"))
+        XCTAssertEqual(state.calls[next.id]?.agentId, "rvn")
+        state.apply(.call(floorCall(3)))
+        XCTAssertFalse(state.agentRows().contains { $0.dot == .call })
+    }
+
+    func testSpokenSwitchDoesNotBargeIntoTheNextBirdWhenTheHostWasSpeaking() throws {
+        var machine = talking()
+        var state = CrewState()
+        let host = floorCall(1)
+        let guest = floorCall(2)
+        let token = machine.micToken
+        for frame in [ServerFrame.call(host), .callPhase(callId: host.id, phase: .speaking)] {
+            _ = machine.receive(frame, now: at(1))
+            state.apply(frame)
+        }
+        let changed = machine.receive(.call(guest), now: at(2))
+        state.apply(.call(guest))
+        XCTAssertTrue(changed.contains(.stopPlayback))
+        XCTAssertTrue(switches(changed).isEmpty)
+        XCTAssertEqual(machine.micToken, token)
+        XCTAssertEqual(machine.phase, .listening)
+        XCTAssertEqual(CallStagePhase.of(try XCTUnwrap(machine.session), phase: machine.phase, offline: false), .listening)
+        XCTAssertEqual(state.phases[host.id], .listening)
+        XCTAssertEqual(machine.presentationRoute?.presenter.environment, mac)
+        let start = calls(machine.speechStarted(playing: false, now: at(3)))
+        guard case .meetingSpeech(_, let stream, false)? = start.first else { return XCTFail("Should be hearing, got \(start)") }
+        _ = machine.speechFrames([0.1], first: true)
+        XCTAssertEqual(calls(machine.utterance(Data([4]), now: at(4))), [
+            .callStream(callId: host.id, stream: stream, floorVersion: 2),
+            .meetingUtterance(callId: host.id, stream: stream, floorVersion: 2)
+        ])
+        var reply = CallAudioHeader(callId: host.id, seq: 2, mime: "audio/wav", kind: "reply", floorVersion: 2, speaker: host.floor?.activeSpeaker)
+        XCTAssertTrue(machine.audio(reply, Data([1])).isEmpty)
+        reply.speaker = guest.floor?.activeSpeaker
+        XCTAssertTrue(machine.audio(reply, Data([2])).contains(.play(reply, Data([2]), greeting: false)))
+        XCTAssertEqual(machine.session?.speaking, true)
+        var raised = guest
+        raised.floor?.revision += 1
+        raised.floor?.participants.append(RoomSeat(agentId: "eth", name: "Ethflow", state: .left, handRaised: true, handOrder: 1))
+        quiet(machine.receive(.call(raised), now: at(5)))
+        XCTAssertEqual(machine.session?.speaking, true)
+    }
+
+    func testHostChatCanAnnounceTheSwitchWithoutOverwritingLiveGuestCaptions() throws {
+        var machine = talking()
+        var state = CrewState()
+        let host = ServerFrame.call(floorCall(1))
+        _ = machine.receive(host, now: at(1))
+        state.apply(host)
+        var guest = floorCall(2)
+        var message = callMessage(guest)
+        var body = try XCTUnwrap(message.body.objectValue)
+        body["floor"] = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(guest.floor))
+        message.body = .object(body)
+        let announced = machine.receive(.message(message), now: at(2))
+        state.apply(.message(message))
+        XCTAssertTrue(announced.contains(.stopPlayback))
+        XCTAssertEqual(machine.presentationRoute?.presenter.environment, mac)
+        XCTAssertEqual(state.calls[guest.id]?.floor, guest.floor)
+        let header = CallAudioHeader(callId: guest.id, seq: 3, mime: "audio/wav", kind: "reply", floorVersion: 2, speaker: guest.floor?.activeSpeaker)
+        XCTAssertTrue(machine.audio(header, Data([1])).contains(.play(header, Data([1]), greeting: false)))
+        guest.transcript = [TranscriptLine(who: "agent", text: "Guest only", at: "", speaker: guest.floor?.activeSpeaker, floorVersion: 2)]
+        var hostRow = message
+        body["transcript"] = [["who": "agent", "text": "Host only", "at": ""]]
+        hostRow.body = .object(body)
+        for frame in [ServerFrame.call(guest), .message(hostRow), .snapshot(agents: crew, messages: ["rvn": [message]])] {
+            quiet(machine.receive(frame, now: at(3)))
+            state.apply(frame, refresh: true)
+            XCTAssertEqual(machine.calls[guest.id]?.transcript, guest.transcript)
+            XCTAssertEqual(state.calls[guest.id]?.transcript, guest.transcript)
+            XCTAssertEqual(machine.session?.unspoken, [])
+        }
+        XCTAssertEqual(CachedCrew(state: state).restored().calls[guest.id]?.transcript, [])
+    }
+
+    func testVoiceSwitchKeepsEarlierAudioAndCaptionsWithTheirOwnSpeaker() throws {
+        var machine = talking()
+        var host = floorCall(1)
+        host.transcript = [TranscriptLine(who: "andrei", text: "Connect me to Lab", at: "", speaker: host.floor?.activeSpeaker, floorVersion: 1)]
+        _ = machine.receive(.call(host), now: at(1))
+        _ = machine.audio(CallAudioHeader(callId: host.id, seq: 2, mime: "audio/wav", kind: "reply", floorVersion: 1), Data([1]))
+        var guest = floorCall(2)
+        guest.transcript = host.transcript
+        _ = machine.receive(.call(guest), now: at(2))
+        XCTAssertTrue(MeetingLayout.captions(guest.transcript, unspoken: [], anchorName: "Raven", floor: guest.floor).isEmpty)
+        guest.transcript.append(TranscriptLine(who: "agent", text: "Here", at: "", speaker: guest.floor?.activeSpeaker, floorVersion: 2))
+        _ = machine.receive(.call(guest), now: at(3))
+        let session = try XCTUnwrap(machine.session)
+        XCTAssertEqual(session.unspoken, [1])
+        let lines = MeetingLayout.captions(guest.transcript, unspoken: session.unspoken, anchorName: "Raven", floor: guest.floor)
+        XCTAssertEqual(lines.map(\.who), ["Lab · Mac"])
+        XCTAssertEqual(lines.map(\.heard), [false])
+        XCTAssertEqual(machine.calls[host.id]?.transcript.count, 2)
+    }
+
+    func testRejoiningAMeetingBindsCaptureBeforeTheFirstServerReply() {
+        var machine = CallMachine()
+        _ = machine.connection(.open)
+        _ = machine.receive(.snapshot(agents: crew, messages: [:]), now: at(0))
+        _ = machine.rejoin(floorCall(2), now: at(1))
+        _ = machine.speechStarted(playing: false, now: at(2))
+        _ = machine.speechFrames([0.1], first: true, streamId: "immediate")
+        XCTAssertEqual(calls(machine.utterance(Data([1]), now: at(3))), [
+            .callStream(callId: "c7", stream: "immediate", floorVersion: 2),
+            .meetingUtterance(callId: "c7", stream: "immediate", floorVersion: 2)
+        ])
+        _ = machine.connection(.offline)
+        _ = machine.utterance(Data([2]), now: at(4))
+        XCTAssertTrue(voices(machine.hangUp(now: at(5))).isEmpty)
+    }
+
     func testSwitchPreservesCaptureAndRejectsLateAudioAndFloorFrames() throws {
         var machine = talking()
         let token = machine.micToken

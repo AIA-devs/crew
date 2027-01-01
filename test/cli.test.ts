@@ -653,10 +653,24 @@ describe("crew CLI", () => {
     assert.match((await crew(["status"], { env })).stdout, /\nstart: 64000 tokens \(within the 80000 budget\)\n/);
   });
 
-  test("model and reset", async () => {
+  test("the owner can grant and revoke model and voice changes for a single bird", async () => {
+    assert.match((await crew(["model"], { env })).stdout, /crew model fable · claude-fable-5-2/);
+    assert.match((await crew(["model", "fable"], { env })).stderr, /Only the owner/);
+    const voice = app.agents.voices.find((v) => v.id !== app.agents.voiceId("alpha"))!;
+    assert.ok((await crew(["voice"], { env })).stdout.includes(`crew voice ${voice.id} · ${voice.name}`));
+    assert.match((await crew(["voice", voice.id], { env })).stderr, /Only the owner/);
+    app.agents.setAllowSelfChanges("alpha", true);
+    assert.equal((await crew(["voice", voice.id], { env })).code, 0);
+    assert.equal(app.agents.voiceId("alpha"), voice.id);
     assert.equal((await crew(["model", "fable"], { env })).stdout, "model from your next message on: claude-fable-5-2\n");
     assert.equal(app.store.agent("alpha")!.model, "claude-fable-5-2");
-    assert.equal((await crew(["model", "gpt"], { env })).stderr, "crew: usage: crew model opus|fable\n");
+    assert.match((await crew(["model", "gpt"], { env })).stderr, /Unknown model/);
+    app.agents.setAllowSelfChanges("alpha", false);
+    assert.match((await crew(["model", "opus"], { env })).stderr, /Only the owner/);
+    assert.equal(app.store.agent("alpha")!.model, "claude-fable-5-2");
+  });
+
+  test("reset", async () => {
     assert.equal((await crew(["reset", "--reason", "тема закрыта"], { env })).stdout, "this context will be dropped after this turn; your next input starts a new one\n");
     const row = app.store.agent("alpha")!;
     assert.ok(row.reset_requested_at);
@@ -770,13 +784,13 @@ describe("crew sub instance and crew sub switch", () => {
     assert.equal((await crew(["sub", "instance", "--reset", "claudeSub"], { env })).stderr, "crew: usage: crew sub instance [<name> [<next>…]|--reset]\n");
     const chain = "This agent's own chain is claudeMicro1 → claudeSub: Crew starts each one on the first whose usage limit is not reached. One the limit stops goes on at once on the next, and stays there until that one's limit runs out too; one started with --instance never moves.";
     assert.equal((await crew(["sub", "instance", "claudeMicro1", "claudeSub"], { env })).stdout, `new sub-agents and bg jobs start on claudeMicro1 (Claude · micro1). ${chain} The ones already started on one of these follow the chain too.\n`);
-    assert.ok((await crew(["sub", "instance"], { env })).stdout.startsWith(`New sub-agents and bg jobs start on claudeMicro1 (Claude · micro1), chosen with crew sub instance (without it: claudeAgent; crew sub instance --reset goes back). ${chain}\nClaude instances in T3:\n`));
+    assert.ok((await crew(["sub", "instance"], { env })).stdout.startsWith(`New sub-agents and bg jobs start on claudeMicro1 (Claude · micro1), chosen with crew sub instance. The configured default is claudeAgent. Use crew sub instance --reset to resolve eligible routes again. ${chain}\nClaude instances in T3:\n`));
     assert.match((await crew(["status"], { env })).stdout, /; new ones and bg jobs start on claudeMicro1 · own chain claudeMicro1 → claudeSub\n/);
 
     const set = await crew(["sub", "instance", "claudeMicro1"], { env });
     assert.equal(set.stdout, "new sub-agents and bg jobs start on claudeMicro1 (Claude · micro1); the ones already started stay where they are (crew sub switch <id> claudeMicro1 moves one)\n");
     assert.equal(app.store.agent("alpha")!.sub_provider, "claudeMicro1");
-    assert.match((await crew(["sub", "instance"], { env })).stdout, /^New sub-agents and bg jobs start on claudeMicro1 \(Claude · micro1\), chosen with crew sub instance \(without it: claudeAgent; crew sub instance --reset goes back\)\.\n/);
+    assert.match((await crew(["sub", "instance"], { env })).stdout, /^New sub-agents and bg jobs start on claudeMicro1 \(Claude · micro1\), chosen with crew sub instance\. The configured default is claudeAgent\. Use crew sub instance --reset to resolve eligible routes again\.\n/);
     assert.match((await crew(["status"], { env })).stdout, /\nSub-agents: 0 open \(0 running\), 0 finished; new ones and bg jobs start on claudeMicro1\n/);
 
     assert.equal((await crew(["sub", "start", "--title", "Разметка", "--task", "label"], { env, input: "Размечай задачи." })).code, 0);

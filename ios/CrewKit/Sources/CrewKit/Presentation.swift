@@ -60,7 +60,7 @@ public enum Initials {
 
 extension CrewState {
     public func activeCall(agentId: String) -> CallView? {
-        calls.values.first { $0.agentId == agentId && ($0.status == .active || $0.status == .ringing) }
+        calls.values.first { $0.isLive && $0.localSpeakerId == agentId }
     }
 
     public func dot(for agent: AgentView) -> StatusDot {

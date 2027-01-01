@@ -1,3 +1,22 @@
+const routeSamples = new WeakMap();
+
+function sampleRoute(path) {
+  const cached = routeSamples.get(path);
+  if (cached) return cached;
+  const length = lengthOf(path);
+  if (!length || length > 1700) return null;
+  const line = /^M(-?\d+) (-?\d+)L(-?\d+) (-?\d+)$/.exec(path.getAttribute("d"));
+  const run = [];
+  if (line) {
+    const [, x, y, endX, endY] = line.map(Number);
+    for (let i = 0; i <= 32; i++) run.push({ x: x + (endX - x) * i / 32, y: y + (endY - y) * i / 32 });
+  } else {
+    for (let i = 0; i <= 32; i++) run.push(path.getPointAtLength(length * i / 32));
+  }
+  routeSamples.set(path, run);
+  return run;
+}
+
 function placeGridLabels() {
   if (!root.querySelector("path[data-link]")) return;
   try {
@@ -23,23 +42,19 @@ function adjustCaptions() {
     }
   }
   if (!labels.length || !routes.length) return;
-  const samples = new Map();
   for (const path of routes) {
-    const length = lengthOf(path);
-    if (!length || length > 1700) continue;
-    const run = [];
+    const run = sampleRoute(path);
+    if (!run) continue;
     for (let i = 0; i <= 32; i++) {
-      const p = path.getPointAtLength(length * i / 32);
-      run.push(p);
+      const p = run[i];
       points.push({ path, x: p.x, y: p.y, w: i === 32 ? 16 : 6, h: i === 32 ? 16 : 6 });
     }
-    samples.set(path, run);
   }
   const placements = [];
   for (const el of labels) {
     let path = el.previousElementSibling;
     if (path?.getAttribute("data-crew") === "head") path = path.previousElementSibling;
-    const run = samples.get(path);
+    const run = routeSamples.get(path);
     if (!run) continue;
     const w = Math.min(190, el.getBBox().width / 2) + 7;
     const h = 33;
@@ -78,6 +93,10 @@ function adjustCaptions() {
     placements.push({ el, x, y });
   }
   for (const { el, x, y } of placements) {
+    if (el.getAttribute("x") === String(x) && el.getAttribute("y") === String(y)) continue;
+    const owner = el.closest("#crew-layers > g");
+    const state = layers.get(owner?.getAttribute("data-layer"));
+    if (state) state.moved = true;
     if (el.getAttribute("x") !== String(x)) el.setAttribute("x", x);
     if (el.getAttribute("y") !== String(y)) el.setAttribute("y", y);
   }

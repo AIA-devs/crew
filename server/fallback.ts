@@ -13,6 +13,10 @@ export const INSTANCES_TTL_MS = 10_000;
 const CLAUDE_DRIVER = "claudeAgent";
 const MODEL_FAMILIES = new Set(["opus", "fable", "sonnet", "haiku"]);
 
+export function supportsModel(instance: T3Instance | undefined, model: string | null): boolean {
+  return instance?.driver === CLAUDE_DRIVER && instance.enabled !== false && !(model && instance.hiddenModels?.includes(model));
+}
+
 export type Account = { key: string; home: string; own: boolean; name: string };
 
 export type Room = { ok: true } | { ok: false; until: string | null; why: "limit" | "meter" | "missing" };
@@ -109,11 +113,11 @@ export class Fallback {
     return this.chain(role, agentId).includes(id);
   }
 
-  chainText(role: Role, agentId: string | null, model: string | null, stamp: (iso: string) => string): string {
+  chainText(role: Role, agentId: string | null, model: string | null, stamp: (iso: string) => string, list = this.list()): string {
     const marks = this.chain(role, agentId).map((id) => {
-      const room = this.room(id, model);
+      const room = this.room(id, model, list);
       if (room.ok) return id;
-      return `${id} (${room.why === "missing" ? "not a Claude instance of T3" : `limit reached${room.until ? ` until ${stamp(room.until)}` : ""}`})`;
+      return `${id} (${room.why === "missing" ? "unavailable for this model" : `limit reached${room.until ? ` until ${stamp(room.until)}` : ""}`})`;
     });
     return marks.join(" → ");
   }
@@ -135,8 +139,7 @@ export class Fallback {
     return list;
   }
 
-  account(instanceId: string): Account {
-    const list = this.list();
+  account(instanceId: string, list = this.list()): Account {
     const owner = resolve(this.deps.claudeHome);
     const found = list?.find((item) => item.id === instanceId) ?? null;
     const home = found?.home ? resolve(found.home) : owner;
@@ -164,13 +167,12 @@ export class Fallback {
     }
   }
 
-  room(instanceId: string, model: string | null): Room {
-    const list = this.list();
+  room(instanceId: string, model: string | null, list = this.list()): Room {
     if (list !== null) {
       const found = list.find((item) => item.id === instanceId);
-      if (!found || found.driver !== CLAUDE_DRIVER) return { ok: false, until: null, why: "missing" };
+      if (!supportsModel(found, model)) return { ok: false, until: null, why: "missing" };
     }
-    const account = this.account(instanceId);
+    const account = this.account(instanceId, list);
     const now = this.now();
     const family = modelFamily(model);
     let why: "limit" | "meter" | null = null;
@@ -198,16 +200,16 @@ export class Fallback {
     return why === null ? { ok: true } : { ok: false, until, why };
   }
 
-  pick(role: Role, model: string | null, agentId: string | null): string | null {
-    for (const id of this.chain(role, agentId)) if (this.room(id, model).ok) return id;
+  pick(role: Role, model: string | null, agentId: string | null, list = this.list()): string | null {
+    for (const id of this.chain(role, agentId)) if (this.room(id, model, list).ok) return id;
     return null;
   }
 
-  firstWithRoom(candidates: string[], model: string | null, except: string | null = null): string | null {
-    const skip = except === null ? null : this.account(except).key;
+  firstWithRoom(candidates: string[], model: string | null, except: string | null = null, list = this.list()): string | null {
+    const skip = except === null ? null : this.account(except, list).key;
     for (const id of candidates) {
-      if (skip !== null && this.account(id).key === skip) continue;
-      if (this.room(id, model).ok) return id;
+      if (skip !== null && this.account(id, list).key === skip) continue;
+      if (this.room(id, model, list).ok) return id;
     }
     return null;
   }

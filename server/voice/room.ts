@@ -9,6 +9,7 @@ export type RoomSeat = {
   name: string;
   look: string | null;
   environment: SeatPlace | null;
+  taskOnly?: boolean;
   task: SeatTask | null;
   state: "here" | "left";
   leftAt: number | null;
