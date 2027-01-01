@@ -16,9 +16,14 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+function liveTranscription() {
+  const parts: Buffer[] = [];
+  return { push: (pcm: Buffer) => void parts.push(pcm), commit: async () => ({ text: Buffer.concat(parts).toString("utf8").trim(), language: "ru" }), close: () => {} };
+}
+
 async function oneServer(t: TestContext) {
   const port = await freePort();
-  const app = makeApp({ env: { CREW_PORT: String(port) }, overrides: { calls: (deps) => new CallManager({ ...deps, voice: fakeVoice }) } });
+  const app = makeApp({ env: { CREW_PORT: String(port) }, overrides: { calls: (deps) => new CallManager({ ...deps, voice: { ...fakeVoice, liveTranscription } }) } });
   t.after(() => app.cleanup());
   await app.listen();
   const threads = await boot(app);
@@ -31,16 +36,24 @@ async function oneServer(t: TestContext) {
       if (!binary) frames.push(JSON.parse(chunk.toString()));
     });
     await waitFor(() => frames.some((frame) => frame.t === "snapshot"));
-    return { socket, frames, send: (frame: object) => socket.send(JSON.stringify(frame)) };
+    const send = (frame: object) => socket.send(JSON.stringify(frame));
+    const phrase = (callId: string, stream: string, text: string, floorVersion = 1) => {
+      send({ t: "call.utterance", callId, stream, floorVersion });
+      socket.send(Buffer.from(`FAKE:${text}`));
+    };
+    const live = (callId: string, stream: string, text: string, floorVersion = 1) => {
+      send({ t: "call.stream", callId, stream, floorVersion });
+      socket.send(Buffer.from(text));
+    };
+    return { socket, frames, send, phrase, live };
   };
-  const { socket, frames, send } = await connect();
+  const { socket, frames, send, phrase, live } = await connect();
   send({ t: "call.start", agentId: "alpha", meeting: true, clientId: "start" });
   const { id } = await waitFor(() => frames.find((frame) => frame.t === "call" && frame.call.floor)?.call as CallView | undefined);
   const floor = () => calls.get(id)!.floor!;
   let made = 0;
   const speak = (text: string, floorVersion = floor().floorVersion) => {
-    send({ t: "call.utterance", callId: id, stream: `phrase-${(made += 1)}`, floorVersion });
-    socket.send(Buffer.from(`FAKE:${text}`));
+    phrase(id, `phrase-${(made += 1)}`, text, floorVersion);
   };
   const press = async (agentId: Bird) => {
     const clientId = `press-${(made += 1)}`;
@@ -54,7 +67,7 @@ async function oneServer(t: TestContext) {
     const message = row(bird);
     return message ? renderChatLine(message, (iso) => iso, new Set()) : null;
   };
-  return { app, calls, threads, id, floor, frames, speak, press, messages, part, remembered, send, connect, socket };
+  return { app, calls, threads, id, floor, frames, speak, press, messages, part, remembered, send, connect, socket, phrase, live };
 }
 
 test("one bird on the line: every ordinary phrase reaches it whole, also one that names another bird, and nobody asks him to repeat", async (t) => {
@@ -155,4 +168,74 @@ test("he can hang up from another device, and what he says or ends right after h
   await waitFor(() => messages("alpha").includes("сразу после обрыва"));
   back.send({ t: "call.end", callId: again });
   await waitFor(() => calls.get(again)?.status === "ended");
+});
+
+test("the connection breaks in the middle of a phrase: the bird gets all of it, whether the app comes back before or after Crew noticed", async (t) => {
+  const { app, id, calls, connect, socket, send, live, messages } = await oneServer(t);
+  const whole = (text: string) => messages("alpha").split(text).length - 1;
+  send({ t: "call.hearing", callId: id, stream: "one" });
+  live(id, "one", "Проверь сборку ");
+  await waitFor(() => calls.hearingNow(id));
+  const early = await connect();
+  early.phrase(id, "one", "Проверь сборку 501 и релиз 502.");
+  await waitFor(() => whole("Проверь сборку 501 и релиз 502.") === 1);
+  early.send({ t: "call.accept", callId: id, meeting: true });
+  await waitFor(() => app.hub.callSocket(id) !== null && early.frames.some((frame) => frame.t === "call"));
+  socket.terminate();
+  early.send({ t: "call.hearing", callId: id, stream: "two" });
+  early.live(id, "two", "Потом посмотри ");
+  await waitFor(() => calls.hearingNow(id));
+  early.socket.terminate();
+  await waitFor(() => app.hub.callSocket(id) === null);
+  const late = await connect();
+  late.send({ t: "call.accept", callId: id, meeting: true });
+  late.live(id, "two", "503.");
+  late.phrase(id, "two", "Потом посмотри отчёт 503.");
+  await waitFor(() => whole("Потом посмотри отчёт 503.") === 1);
+  late.live(id, "three", "конец 504.");
+  late.phrase(id, "three", "Весь третий до конца 504.");
+  await waitFor(() => whole("Весь третий до конца 504.") === 1);
+  late.send({ t: "call.hearing", callId: id, stream: "four" });
+  late.live(id, "four", "Живая фраза 505.");
+  late.phrase(id, "four", "запись 505");
+  await waitFor(() => whole("Живая фраза 505.") === 1);
+  assert.deepEqual(app.store.eventsOfKinds(["floor-error"], 10), []);
+});
+
+test("he taps another bird while he still speaks to the first: the phrase goes to the first, and its answer to that chat", async (t) => {
+  const { app, threads, id, press, send, live, phrase, messages, part, floor } = await oneServer(t);
+  send({ t: "call.hearing", callId: id, stream: "tail" });
+  live(id, "tail", "Альфа, закрой ");
+  assert.equal((await press("beta")).error, undefined);
+  live(id, "tail", "задачу 601.");
+  phrase(id, "tail", "Альфа, закрой задачу 601.");
+  await waitFor(() => messages("alpha").includes("закрой задачу 601."));
+  assert.match(messages("alpha"), /just before the call moved on to .*He no longer hears you/);
+  assert.equal(floor().activeSpeaker.agentId, "beta");
+  assert.doesNotMatch(messages("beta"), /601/);
+  assert.ok(part("alpha").some((text) => text.includes("601")));
+  app.fake.reply(threads.alpha, "Закрыл 602.");
+  await app.supervisor.pollCalls();
+  await app.supervisor.poll();
+  await waitFor(() => app.store.recentMessages("alpha", 50).some((message) => message.kind === "text" && String(message.body.text).includes("602")));
+  assert.deepEqual(app.store.eventsOfKinds(["floor-error"], 10), []);
+});
+
+test("the second bird says goodbye: the whole call ends, and each bird that was on the line is told once", async (t) => {
+  const { app, calls, threads, id, speak, messages } = await oneServer(t);
+  speak("Бета, проверь сборку 701.");
+  await waitFor(() => messages("beta").includes("сборку 701"));
+  app.fake.reply(threads.beta, "Готово, пока.\n[[hangup]]");
+  await app.supervisor.pollCalls();
+  await waitFor(() => calls.get(id)?.status === "ended", 8000);
+  await waitFor(() => messages("beta").includes("The call is over."));
+  for (const bird of ["alpha", "beta"] as const) assert.equal(messages(bird).split("The call is over.").length, 2, bird);
+  assert.deepEqual(app.store.eventsOfKinds(["floor-error"], 10), []);
+});
+
+test("a bird that is not on the line calls him during a meeting: its reason is in its chat, not only a raised hand", async (t) => {
+  const { app, calls, press } = await oneServer(t);
+  await press("beta");
+  calls.ring("alpha", "Сборка 801 упала");
+  await waitFor(() => app.store.recentMessages("alpha", 50).some((message) => message.kind === "text" && String(message.body.text).includes("Сборка 801 упала")));
 });

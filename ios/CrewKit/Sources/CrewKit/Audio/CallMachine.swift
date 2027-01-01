@@ -50,6 +50,7 @@ public struct CallMachine: Sendable {
     private var stream: String?
     private var speechFloor: Int?
     var meetingVersion: Int?
+    var speakers: [Int: RoomSeat] = [:]
     private var streamSamples: [Float] = []
     private var cues = ThinkingCues()
     private var cuePhase: CallPhase?
@@ -157,18 +158,20 @@ public struct CallMachine: Sendable {
     public mutating func hangUp(now: Date) -> [CallEffect] {
         run {
             guard let session = $0.session else { return }
-            let voice: Data? = $0.bufferedVoice
-            let agentId: String = $0.move?.target.origin ?? session.agentId
+            let words = $0.offlineWords(agentId: $0.move?.target.origin ?? session.agentId)
             if let callId = session.callId {
                 $0.sendEnd(callId)
             } else {
                 $0.abandon(now: now)
             }
-            let waits: Bool = $0.awaitAck(voice: voice, now: now)
+            let waits: Bool = $0.awaitAck(voice: words.voices.first?.data, now: now)
             $0.teardown()
-            guard let voice else { return }
-            if !waits { $0.effects.append(.sendVoice(agentId: agentId, mime: Wav.mime, data: voice)) }
-            $0.effects.append(.toast("What you said offline will be sent as a message"))
+            if !waits { $0.pass(words) }
+            if words.unsent {
+                $0.effects.append(.toast("\(words.voices.isEmpty ? "What" : "Some of what") you said offline was not sent. Please say it again."))
+            } else if !words.voices.isEmpty {
+                $0.effects.append(.toast("What you said offline will be sent as a message"))
+            }
         }
     }
 
@@ -745,16 +748,17 @@ public struct CallMachine: Sendable {
 
     mutating func finishRemote(lost: Bool) {
         guard let session else { return }
-        let phrases = meetingVersion == nil ? buffered.map(\.wav) : []
+        let words = offlineWords(agentId: session.agentId)
         if let callId = session.callId { pendingEnds.remove(callId) }
         teardown()
         effects.append(.endTone)
-        if !phrases.isEmpty, let joined = Wav.join(phrases) {
-            effects.append(.sendVoice(agentId: session.agentId, mime: Wav.mime, data: joined))
-            effects.append(.toast(lost ? "The call dropped. What you said was sent as a message." : "Call ended. What you said was sent as a message."))
-            return
+        pass(words)
+        let end: String = lost ? "The call dropped" : "Call ended"
+        if words.unsent {
+            effects.append(.toast("\(end). \(words.voices.isEmpty ? "What" : "Some of what") you said was not sent. Please say it again."))
+        } else {
+            effects.append(.toast(words.voices.isEmpty ? end : "\(end). What you said was sent as a message."))
         }
-        effects.append(.toast(lost ? "The call dropped" : "Call ended"))
     }
 
     private mutating func trackPhase(now: Date) {
@@ -796,6 +800,7 @@ public struct CallMachine: Sendable {
         buffered = []
         speechFloor = nil
         meetingVersion = nil
+        speakers = [:]
         stream = nil
         streamSamples = []
         greetingOpen = false

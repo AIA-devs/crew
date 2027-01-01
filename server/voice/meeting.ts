@@ -29,7 +29,7 @@ type Words = Extract<GuestRequest, { type: "words" }>;
 type Member = { port: Port; version: number; indices: Map<number, number> };
 type Room = {
   id: string; anchor: string; floor: MeetingFloor; members: Map<string, Member>; active?: Member;
-  refreshed: number; askedFrom?: number; discovery?: Promise<void>; pending?: Promise<void>; epoch: number; hands: number; roster: Speaker[]; utterances: Set<string>; tasks: Map<string, { bird: string; id: string; text: string }>;
+  refreshed: number; spoke: Map<number, RoomSeat>; same: Set<number>; discovery?: Promise<void>; pending?: Promise<void>; epoch: number; hands: number; roster: Speaker[]; utterances: Set<string>; tasks: Map<string, { bird: string; id: string; text: string }>;
 };
 type Guest = {
   id: string;
@@ -52,6 +52,7 @@ export class Meetings {
   private readonly guests = new Map<string, Guest>();
   private readonly listeners = new Map<string, Set<() => void>>();
   private readonly assigned = new Map<string, { who: string; done?: () => void }>();
+  private closing = false;
   onPresent?: (callId: string, frame: Record<string, unknown>) => void;
   onSuspend?: (callId: string) => void;
   onLeave?: (callId: string) => void;
@@ -71,7 +72,7 @@ export class Meetings {
     if (!call || call.status !== "active" || call.from || call.notice) return;
     const seat = this.options.seat(call.agentId);
     const floor: MeetingFloor = { scopes: this.homeScopes(), roomId: id, activeSpeaker: seat, pendingSpeaker: null, participants: [seat], floorVersion: 1, revision: 1 };
-    const room: Room = { id, anchor: call.agentId, floor, refreshed: 0, epoch: 1, hands: 0, members: new Map(), roster: [], utterances: new Set(), tasks: new Map() };
+    const room: Room = { id, anchor: call.agentId, floor, refreshed: 0, epoch: 1, hands: 0, spoke: new Map([[1, seat]]), same: new Set(), members: new Map(), roster: [], utterances: new Set(), tasks: new Map() };
     this.calls.updateFloor(id, floor);
     this.rooms.set(id, room);
     this.discover(room);
@@ -126,6 +127,7 @@ export class Meetings {
     const next = { ...room.floor, ...patch, revision: room.floor.revision + 1 };
     this.calls.updateFloor(room.id, next);
     room.floor = next;
+    room.spoke.set(next.floorVersion, next.activeSpeaker);
   }
 
   private open(agentId: string, emit: Sink, caller: string): Port {
@@ -133,6 +135,7 @@ export class Meetings {
     let guest: Guest | undefined;
     const heard = new Set<string>();
     const jobs = new Set<string>();
+    let addressed: string | undefined;
     const raise = () => emit(0, { type: "hand" });
     const interests = this.listeners.get(agentId) ?? new Set();
     interests.add(raise);
@@ -180,6 +183,7 @@ export class Meetings {
           case "words":
             if (heard.has(input.id)) return;
             heard.add(input.id);
+            if (input.text) addressed = id;
             await this.calls.address(id, input);
         }
       },
@@ -188,6 +192,8 @@ export class Meetings {
         interests.delete(raise);
         if (!interests.size) this.listeners.delete(agentId);
         leave();
+        if (addressed && !this.closing) this.calls.callOver(agentId, addressed);
+        addressed = undefined;
       },
     };
   }
@@ -235,6 +241,7 @@ export class Meetings {
         return;
       }
       if (event.type === "left") { drop(); member.port.close(); return; }
+      if (event.type === "hangup") return this.calls.end(room.id);
       if (event.type === "presentation") {
         if (event.frame?.t === "call.presentation") this.options.present(room.id, { ...event.frame, callId: room.id, agentId: event.frame.id === "" ? "" : seat.agentId, floorVersion: version });
       } else this.calls.relay(room.id, event, member.indices);
@@ -302,7 +309,6 @@ export class Meetings {
       throw new UserError(seat.name + " is already speaking.", 409);
     }
     const version = ++room.epoch;
-    room.askedFrom = undefined;
     this.publish(room, { pendingSpeaker: seat, pendingVersion: version });
     const previous = room.active;
     const raised = room.floor.participants.find((p) => same(p, seat) && p.handRaised);
@@ -324,6 +330,7 @@ export class Meetings {
       const rest = room.floor.participants.filter((p) => !same(p, seat)).map(quiet);
       this.publish(room, { activeSpeaker: next, utteranceId: words.id, participants: [next, ...rest], pendingSpeaker: null, pendingVersion: undefined, floorVersion: version });
       room.active = member;
+      room.same.clear();
       words.report = report;
     } catch (error) {
       if (member && !existed) {
@@ -374,12 +381,12 @@ export class Meetings {
       const pending = room.pending;
       if (pending) await pending;
       if (!this.has(id)) return true;
-      if (piece.version !== room.floor.floorVersion) throw new UserError("The speaker changed. Please address your message again.", 409);
+      if (!this.onLine(room, piece)) return true;
       if (Date.now() - room.refreshed >= 20_000) this.discover(room);
       let route = this.route(room, piece.text);
       if (room.discovery && ((route && "error" in route) || /^[^,;:!?]{1,90}[,;:]/u.test(piece.text) || /\bproject\b|проект/iu.test(piece.text))) {
         await room.discovery;
-        if (!this.has(id) || piece.version !== room.floor.floorVersion) throw gone();
+        if (!this.has(id) || !this.onLine(room, piece)) return true;
         route = this.route(room, piece.text);
       }
       if (route && "error" in route) piece.refused = route.error;
@@ -388,7 +395,7 @@ export class Meetings {
         try {
           const from = room.floor.floorVersion;
           await this.switch(id, route.to, route.question, key);
-          room.askedFrom = from;
+          room.same.add(from);
           return true;
         } catch (error) {
           if (!(error instanceof UserError) || !this.has(id) || piece.version !== room.floor.floorVersion) throw error;
@@ -410,14 +417,28 @@ export class Meetings {
     return room && version !== undefined && version === room.floor.pendingVersion ? room.pending?.catch(() => {}) : undefined;
   }
 
-  followsMove(id: string, version: unknown): boolean {
-    const room = this.rooms.get(id);
-    return room?.askedFrom !== undefined && version === room.askedFrom;
+  private onLine(room: Room, piece: { text: string; version?: number }): boolean {
+    const now = room.floor.floorVersion;
+    if (piece.version !== now && !this.sameSpeaker(room.id, piece.version)) {
+      if (this.calls.leftBehind(room.id, piece.version, piece.text)) return false;
+      throw new UserError("The speaker changed. Please address your message again.", 409);
+    }
+    piece.version = now;
+    return true;
   }
 
-  stale(id: string, version: unknown, stream: string): boolean {
+  speakerAt(id: string, version = 1): RoomSeat | null {
+    return this.rooms.get(id)?.spoke.get(version) ?? null;
+  }
+
+  sameSpeaker(id: string, version = 1): boolean {
     const room = this.rooms.get(id);
-    if (!room || version === room.floor.floorVersion || this.followsMove(id, version) || (version === undefined && room.floor.floorVersion === 1)) return false;
+    const then = room?.spoke.get(version);
+    return !!room && (room.same.has(version) || (!!then && same(then, room.floor.activeSpeaker)));
+  }
+
+  stale(id: string, version: number | undefined, stream: string): boolean {
+    if (!this.has(id) || this.speakerAt(id, version) || this.sameSpeaker(id, version)) return false;
     this.calls.quietInput(id, stream);
     this.calls.floorError(id, "The speaker changed. Please repeat your request.");
     return true;
@@ -522,6 +543,7 @@ export class Meetings {
   }
 
   close(): void {
+    this.closing = true;
     for (const id of this.rooms.keys()) this.end(id);
     this.wire.close();
   }

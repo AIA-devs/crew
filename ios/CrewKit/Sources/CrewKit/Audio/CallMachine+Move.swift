@@ -1,5 +1,10 @@
 import Foundation
 
+struct OfflineWords {
+    var voices: [(agentId: String, data: Data)] = []
+    var unsent = false
+}
+
 extension CallMachine {
     public mutating func serverChanged(_ url: URL, now: Date) -> [CallEffect] {
         run {
@@ -27,6 +32,35 @@ extension CallMachine {
         if meetingVersion != nil { return nil }
         let phrases: [Data] = buffered.map(\.wav)
         return phrases.isEmpty ? nil : Wav.join(phrases)
+    }
+
+    func offlineWords(agentId: String) -> OfflineWords {
+        var words = OfflineWords()
+        var groups: [(agentId: String, wavs: [Data])] = []
+        for phrase in buffered {
+            let seat: RoomSeat? = phrase.floorVersion.flatMap { speakers[$0] }
+            guard let to = phrase.floorVersion == nil ? agentId : seat?.agentId, seat?.environment == nil else {
+                words.unsent = true
+                continue
+            }
+            if groups.last?.agentId == to {
+                groups[groups.count - 1].wavs.append(phrase.wav)
+            } else {
+                groups.append((agentId: to, wavs: [phrase.wav]))
+            }
+        }
+        for group in groups {
+            if let data = Wav.join(group.wavs) {
+                words.voices.append((agentId: group.agentId, data: data))
+            } else {
+                words.unsent = true
+            }
+        }
+        return words
+    }
+
+    mutating func pass(_ words: OfflineWords) {
+        for voice in words.voices { effects.append(.sendVoice(agentId: voice.agentId, mime: Wav.mime, data: voice.data)) }
     }
 
     mutating func depart(agentId: String, name: String, ticket: String, server: EnvironmentChoice, now: Date) {

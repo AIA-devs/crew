@@ -53,7 +53,9 @@ extension CallMachine {
 
     mutating func noteLeg(now: Date = Date()) {
         guard let session, let id = session.callId ?? session.legs.last, let call = calls[id] else { return }
-        if let version = call.floor?.floorVersion {
+        if let floor = call.floor {
+            let version: Int = floor.floorVersion
+            speakers[version] = floor.activeSpeaker
             if let previous = meetingVersion, version > previous {
                 settleSwitch(leaving: id)
                 self.session?.joining = now

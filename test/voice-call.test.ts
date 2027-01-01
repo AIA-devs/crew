@@ -776,14 +776,16 @@ describe("CallManager: Andrei calls", () => {
       const h = harness({ voice: live(), online: async () => false });
       const call = await h.begin();
       h.manager.clientBound(call.id);
+      await h.manager.utterance(call.id, speech("Сначала релиз и"), "audio/wav");
       h.manager.hearing(call.id);
-      h.manager.streamAudio(call.id, "s1", Buffer.from("Проверь отчёты "));
+      h.manager.streamAudio(call.id, "s1", Buffer.from("проверь отчёты "));
       await pause(4500);
       assert.equal(h.calls().length, 0);
       assert.equal(h.phases().at(-1), "listening");
       h.manager.streamAudio(call.id, "s1", Buffer.from("за ноябрь."));
       await h.manager.utterance(call.id, speech("за ноябрь."), "audio/wav", "s1");
-      assert.match(h.calls()[0]!.text, /\nПроверь отчёты за ноябрь\.\n/);
+      assert.equal(h.calls().length, 1);
+      assert.match(h.calls()[0]!.text, /\nСначала релиз и проверь отчёты за ноябрь\.\n/);
     });
 
     test("the call moved to another socket in the middle of a phrase: the silence there does not end it, and the app sends it whole", async () => {

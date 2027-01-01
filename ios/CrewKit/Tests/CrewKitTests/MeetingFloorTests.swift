@@ -33,7 +33,7 @@ final class MeetingFloorTests: CallTransferCase {
         XCTAssertEqual(try JSONDecoder().decode(CallView.self, from: json).floor, floorCall(2).floor)
     }
 
-    func testSpeechIsTiedToItsOriginalSpeakerAndOfflineAudioNeverFallsBackToTheAnchor() {
+    func testSpeechIsTiedToItsOriginalSpeakerAndOfflineWordsForAnotherServerNeverFallBackToTheAnchor() {
         var machine = talking()
         _ = machine.receive(.call(floorCall(1)), now: at(1))
         _ = machine.speechStarted(playing: false, now: at(2))
@@ -49,8 +49,60 @@ final class MeetingFloorTests: CallTransferCase {
         XCTAssertEqual(sent.last?.encoded(), #"{"callId":"c7","floorVersion":1,"mime":"audio/wav","sound":{"background":-44,"level":-31,"usual":-20,"voiced":true,"voices":0.25},"stream":"phrase","t":"call.utterance"}"#)
         _ = machine.connection(.offline)
         _ = machine.utterance(Data([5]), now: at(5))
-        XCTAssertNil(machine.bufferedVoice)
-        XCTAssertFalse(machine.hangUp(now: at(6)).contains { if case .sendVoice = $0 { return true }; return false })
+        let effects = machine.hangUp(now: at(6))
+        XCTAssertEqual(voices(effects), [])
+        XCTAssertEqual(toasts(effects), ["What you said offline was not sent. Please say it again."])
+    }
+
+    func testOfflineWordsOfAMeetingThatNeverMovedGoToItsBirdWhenItDropsAndWhenHeHangsUp() {
+        for hangsUp in [true, false] {
+            var machine = talking()
+            _ = machine.receive(.call(floorCall(1)), now: at(1))
+            _ = machine.connection(.offline)
+            _ = machine.speechStarted(playing: false, now: at(2))
+            _ = machine.utterance(Data([5]), now: at(3))
+            let effects = hangsUp ? machine.hangUp(now: at(4)) : ended(&machine)
+            XCTAssertEqual(voices(effects), [["rvn": Data([5])]])
+            XCTAssertEqual(toasts(effects), [hangsUp ? "What you said offline will be sent as a message" : "The call dropped. What you said was sent as a message."])
+        }
+    }
+
+    func testOfflineWordsAfterAMoveGoToTheBirdThatHadTheFloorAndHeIsToldWhatWasNotSent() {
+        var machine = talking()
+        _ = machine.receive(.call(floorCall(1)), now: at(1))
+        _ = machine.speechStarted(playing: false, now: at(2))
+        var moved = floorCall(2)
+        let next = RoomSeat(agentId: "eth", name: "Ethflow", state: .here)
+        moved.floor = MeetingFloor(roomId: moved.id, floorVersion: 2, revision: 3, activeSpeaker: next, participants: [next])
+        _ = machine.receive(.call(moved), now: at(3))
+        _ = machine.connection(.offline)
+        _ = machine.utterance(Data([1]), now: at(4))
+        _ = machine.speechStarted(playing: false, now: at(5))
+        _ = machine.utterance(Data([2]), now: at(6))
+        var unsure = machine
+        let effects = ended(&machine)
+        XCTAssertEqual(voices(effects), [["rvn": Data([1])], ["eth": Data([2])]])
+        XCTAssertEqual(toasts(effects), ["The call dropped. What you said was sent as a message."])
+        unsure.buffered.removeFirst()
+        moved.floor?.pendingSpeaker = RoomSeat(agentId: "hb", name: "HeartBit", state: .here)
+        moved.floor?.pendingVersion = 3
+        moved.floor?.revision = 4
+        _ = unsure.receive(.call(moved), now: at(7))
+        _ = unsure.speechStarted(playing: false, now: at(8))
+        _ = unsure.connection(.offline)
+        _ = unsure.utterance(Data([3]), now: at(9))
+        let partly = ended(&unsure)
+        XCTAssertEqual(voices(partly), [["eth": Data([2])]])
+        XCTAssertEqual(toasts(partly), ["The call dropped. Some of what you said was not sent. Please say it again."])
+    }
+
+    private func voices(_ effects: [CallEffect]) -> [[String: Data]] {
+        effects.compactMap { if case .sendVoice(let agentId, _, let data) = $0 { return [agentId: data] }; return nil }
+    }
+
+    private func ended(_ machine: inout CallMachine) -> [CallEffect] {
+        _ = machine.connection(.open)
+        return machine.receive(.snapshot(agents: crew, messages: ["rvn": [callMessage(call(status: .ended))]]), now: at(60))
     }
 
     func testReconnectKeepsTheNewestSpeakerAndTheOriginalStreamOfABufferedPhrase() {

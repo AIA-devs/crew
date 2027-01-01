@@ -11,6 +11,7 @@ export type Output =
   | { type: "phase"; phase: string }
   | { type: "stop" }
   | { type: "left" }
+  | { type: "hangup" }
   | { type: "line"; index: number; line: FloorLine }
   | { type: "audio"; item: number; mime: string; kind: string; data: string; words?: string }
   | { type: "presentation"; frame: Record<string, unknown> }

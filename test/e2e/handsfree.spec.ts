@@ -77,9 +77,15 @@ test("phrases buffered offline reach the agent as a voice message when the serve
   await open(page, "#/rvn");
   await page.getByRole("button", { name: "Call RVN" }).click();
   const call = page.getByRole("dialog", { name: "Call with RVN" });
-  await expectFrame(request, { t: "call.utterance", mime: "audio/wav" }, 45_000);
+  const first = await expectFrame(request, { t: "call.utterance", mime: "audio/wav" }, 45_000);
+  const rvn = { agentId: "rvn", name: "RVN", state: "here", leftAt: null };
+  await request.post("/__mock/broadcast", { data: { t: "call", call: {
+    id: first.callId, agentId: "rvn", startedAt: new Date().toISOString(), direction: "in", status: "active", reason: null, endedAt: null, transcript: [], room: [rvn],
+    floor: { roomId: first.callId, floorVersion: 1, revision: 1, activeSpeaker: rvn, pendingSpeaker: null, participants: [rvn] }
+  } } });
   await request.post("/__mock/offline", { data: { on: true } });
-  await expect(call.locator(".call-offline")).toContainText("phrases: ", { timeout: 45_000 });
+  await expect(call.getByText("Reconnecting…")).toBeVisible();
+  await page.waitForTimeout(15_000);
   await request.post("/__mock/restart");
   await request.post("/__mock/clear-frames");
   await request.post("/__mock/offline", { data: { on: false } });

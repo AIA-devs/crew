@@ -42,7 +42,7 @@ function valid(input: GuestRequest): boolean {
 function validOutput(output: Output): boolean {
   if (!output || typeof output !== "object") return false;
   switch (output.type) {
-    case "stop": case "left": case "hand": return true;
+    case "stop": case "left": case "hangup": case "hand": return true;
     case "invite": return typeof output.id === "string" && output.id.length < 80 && typeof output.input?.target === "string" && AGENT_ID.test(output.input.target) &&
       (output.input.text === undefined || typeof output.input.text === "string" && output.input.text.length <= 8000) &&
       (output.input.taskId === undefined || typeof output.input.taskId === "string" && /^[\w-]{1,100}$/.test(output.input.taskId));

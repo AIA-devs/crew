@@ -102,7 +102,7 @@ export class Hub {
 
   sendAudio(callId: string, header: object, bytes: Buffer): number {
     const bound = this.callSockets.get(callId);
-    const targets = bound && bound.readyState === WebSocket.OPEN ? [bound] : "floorVersion" in header ? [] : [...this.clients];
+    const targets = bound && bound.readyState === WebSocket.OPEN ? [bound] : [...this.clients];
     const json = JSON.stringify(header);
     let buffered = 0;
     for (const client of targets) {
@@ -139,7 +139,7 @@ export type CallActions = {
   accept(callId: string): Promise<void>;
   decline(callId: string): void;
   end(callId: string): void;
-  utterance(callId: string, audio: Buffer, mime: string, streamId?: string | null, sound?: PhraseSound | null): Promise<void>;
+  utterance(callId: string, audio: Buffer, mime: string, streamId?: string | null, sound?: PhraseSound | null, said?: { version?: number; elsewhere?: boolean }): Promise<void>;
   streamAudio?(callId: string, streamId: string, pcm: Buffer, floorVersion?: number): void;
   bargeIn(callId: string, via?: "bargein" | "hearing", stream?: string): void;
   hearing?(callId: string, stream?: string): void;
@@ -204,7 +204,7 @@ const ONLINE_WAIT_MS = 1500;
 
 export const COMPRESS_FROM = 1024;
 
-const FROM_ANY_SOCKET = new Set(["call.accept", "call.end"]);
+const FROM_ANY_SOCKET = new Set(["call.accept", "call.end", "call.utterance", "call.text"]);
 const BINARY_FRAMES = new Set(["voice.message", "call.utterance", "call.stream"]);
 
 const APP_DIAG_LIMIT = 600;
@@ -606,7 +606,16 @@ export class WsServer {
   }
 
   private bind(callId: string, socket: WebSocket): void {
-    if (!callId) return;
+    if (!callId || this.heldElsewhere(callId, socket) || socket.readyState !== WebSocket.OPEN) return;
+    this.take(callId, socket);
+  }
+
+  private heldElsewhere(callId: string, socket: WebSocket): boolean {
+    const holder = this.deps.meeting?.has(callId) ? this.deps.hub.callSockets.get(callId) : null;
+    return !!holder && holder !== socket;
+  }
+
+  private take(callId: string, socket: WebSocket): void {
     const previous = this.deps.hub.bindCall(callId, socket);
     if (previous) this.sendJson(previous, movedFrame(callId));
     this.deps.calls().clientBound?.(callId, previous !== null);
@@ -615,7 +624,8 @@ export class WsServer {
   private async intake(socket: WebSocket, frame: Frame, bytes: Buffer | null): Promise<void> {
     const intake = this.deps.actions.intake(frame, bytes);
     if (intake.ack) this.sendJson(socket, intake.ack);
-    if ((frame.t === "call.start" || frame.t === "call.text") && intake.callId) this.bind(intake.callId, socket);
+    if (frame.t === "call.start" && intake.callId) this.take(intake.callId, socket);
+    if (frame.t === "call.text" && intake.callId) this.bind(intake.callId, socket);
     if (frame.t === "call.start" && frame.meeting === true && !frame.ticket && !intake.error && intake.callId) this.deps.meeting?.start(intake.callId);
     if (intake.error) {
       const agentId = str(frame.agentId);
@@ -734,8 +744,7 @@ export class WsServer {
     const agentId = str(frame.agentId);
     const callId = str(frame.callId);
     if (callId && this.deps.meeting?.guest(callId)) return;
-    const holder = this.deps.meeting?.has(callId) ? this.deps.hub.callSockets.get(callId) : null;
-    if (holder && holder !== socket && str(frame.t).startsWith("call.") && !FROM_ANY_SOCKET.has(str(frame.t))) return;
+    if (this.heldElsewhere(callId, socket) && str(frame.t).startsWith("call.") && !FROM_ANY_SOCKET.has(str(frame.t))) return;
     if (ACKED_FRAMES.has(str(frame.t))) {
       await this.intake(socket, frame, bytes);
       return;
@@ -862,7 +871,7 @@ export class WsServer {
         return;
       }
       case "call.accept":
-        this.bind(callId, socket);
+        if (callId) this.take(callId, socket);
         await this.deps.calls().accept(callId);
         if (frame.meeting === true) this.deps.meeting?.start(callId);
         if (this.deps.meeting?.has(callId)) this.sendJson(socket, { t: "call", call: this.deps.calls().get(callId) });
@@ -874,15 +883,14 @@ export class WsServer {
         this.deps.calls().end(callId);
         return;
       case "call.utterance": {
-        const pending = this.deps.meeting?.pendingInput(callId, frame.floorVersion);
-        if (pending) {
-          await pending;
-          if (!this.deps.meeting?.has(callId) || this.deps.hub.callSockets.get(callId) !== socket) return;
-        }
-        if (this.deps.meeting?.stale(callId, frame.floorVersion, str(frame.stream))) return;
+        const version = typeof frame.floorVersion === "number" && Number.isSafeInteger(frame.floorVersion) ? frame.floorVersion : undefined;
+        const pending = this.deps.meeting?.pendingInput(callId, version);
+        if (pending) await pending;
+        if (this.deps.meeting?.stale(callId, version, str(frame.stream))) return;
         if (bytes) {
+          const elsewhere = this.heldElsewhere(callId, socket);
           this.bind(callId, socket);
-          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav", str(frame.stream) || null, readSound(frame.sound));
+          await this.deps.calls().utterance(callId, bytes, str(frame.mime) || "audio/wav", str(frame.stream) || null, readSound(frame.sound), { version, elsewhere });
         }
         return;
       }

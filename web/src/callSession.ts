@@ -8,7 +8,7 @@ import { markMissedMove } from "./missedMoves.ts";
 import { endTone } from "./notify.ts";
 import { toast } from "./toast.ts";
 import { ARRIVAL_TIMEOUT_MS, callSince, lateTransfer, moveSession, ownsLeg, startsWithGreeting, transferOf, wantsServers, type LocalMove, type Outcome, type RemoteMove, type Server, type TransferNote } from "./transfer.ts";
-import type { CallView } from "./types.ts";
+import type { CallView, RoomSeat } from "./types.ts";
 import { keepScreenOn } from "./wakeLock.ts";
 import { joinWavs } from "./wavJoin.ts";
 
@@ -72,6 +72,7 @@ class CallSessions {
   private streamId: string | null = null;
   private speechVersion?: number;
   private floorVersion?: number;
+  private speakers = new Map<number, RoomSeat>();
   private readonly versions = new WeakMap<ArrayBuffer, number>();
   private requestEnds = new Map<string, number>();
   private timing?: { version: number; end: number; floor: number; received?: number };
@@ -125,7 +126,7 @@ class CallSessions {
           this.timing = end === undefined ? undefined : { end, version, floor: performance.now() };
           if (this.timing) this.diag("floor-change", JSON.stringify({ version, ms: Math.round(this.timing.floor - this.timing.end) }));
         }
-        this.floorVersion = version;
+        this.noteFloor(c);
       }
       this.onCall(c);
     });
@@ -172,7 +173,7 @@ class CallSessions {
       const state = client.getState();
       if (state.conn !== "open") this.dropped = true;
       const c = s.callId ? state.calls[s.callId] : undefined;
-      if (c?.floor && this.floorVersion === undefined) this.floorVersion = c.floor.floorVersion;
+      if (c?.floor && this.floorVersion === undefined) this.noteFloor(c);
       if (c && c.transcript.length !== this.seenLines) this.trackTranscript(c);
       const phase = s.callId ? (client.phase(s.callId) ?? null) : null;
       if (s.joining && phase === "speaking") this.joined();
@@ -278,7 +279,7 @@ class CallSessions {
   private begin(agentId: string, callId: string | null, since = Date.now()): void {
     void keepScreenOn(true);
     this.dropped = false;
-    this.floorVersion = callId ? client.getState().calls[callId]?.floor?.floorVersion : undefined;
+    this.noteFloor(callId ? client.getState().calls[callId] : undefined);
     this.greetingOpen = callId === null;
     this.greetingPlayed = false;
     this.seenLines = callId ? (client.getState().calls[callId]?.transcript.length ?? 0) : 0;
@@ -380,7 +381,9 @@ class CallSessions {
     }
     if (s.callId) this.sendEnd(s.callId);
     else if (!s.tap) this.abandon();
-    if (this.floorVersion === undefined && this.passOn(s.agentId)) toast("What you said offline will be sent as a message", 6000);
+    const { sent, unsent } = this.passWords(s.agentId);
+    if (unsent) toast(`${sent ? "Some of what" : "What"} you said offline was not sent. Please say it again.`, 7000);
+    else if (sent) toast("What you said offline will be sent as a message", 6000);
     this.teardown();
   }
 
@@ -424,7 +427,7 @@ class CallSessions {
     if (this.session && this.session.callId !== callId) this.patch({ callId });
     const c = client.getState().calls[callId];
     if (c) {
-      this.floorVersion = c.floor?.floorVersion;
+      this.noteFloor(c);
       this.trackTranscript(c);
       this.noteArrival(c);
     }
@@ -485,6 +488,35 @@ class CallSessions {
       },
       miss: (server) => this.missMove(server)
     });
+  }
+
+  private noteFloor(call?: CallView): void {
+    this.floorVersion = call?.floor?.floorVersion;
+    if (call?.floor) this.speakers.set(call.floor.floorVersion, call.floor.activeSpeaker);
+  }
+
+  private passWords(agentId: string): { sent: boolean; unsent: boolean } {
+    const groups: { to: string; wavs: ArrayBuffer[] }[] = [];
+    let unsent = false;
+    for (const wav of this.buffered) {
+      const version = this.versions.get(wav);
+      const seat = version === undefined ? undefined : this.speakers.get(version);
+      const to = version === undefined ? agentId : seat?.environment ? undefined : seat?.agentId;
+      const last = groups.at(-1);
+      if (!to) unsent = true;
+      else if (last?.to === to) last.wavs.push(wav);
+      else groups.push({ to, wavs: [wav] });
+    }
+    this.buffered = [];
+    let sent = false;
+    for (const { to, wavs } of groups) {
+      const joined = joinWavs(wavs);
+      if (joined) {
+        client.sendVoice(to, "audio/wav", joined);
+        sent = true;
+      } else unsent = true;
+    }
+    return { sent, unsent };
   }
 
   private passOn(agentId: string): string | null {
@@ -787,7 +819,7 @@ class CallSessions {
   private finishRemote(lost: boolean): void {
     const s = this.session;
     if (!s) return;
-    const phrases = this.floorVersion === undefined ? this.buffered.slice() : [];
+    const { sent, unsent } = this.passWords(s.agentId);
     if (s.callId) this.pendingEnds.delete(s.callId);
     this.teardown();
     try {
@@ -795,13 +827,10 @@ class CallSessions {
     } catch (err) {
       console.error(err);
     }
-    const joined = phrases.length > 0 ? joinWavs(phrases) : null;
-    if (joined) {
-      client.sendVoice(s.agentId, "audio/wav", joined);
-      toast(lost ? "The call dropped. What you said was sent as a message." : "Call ended. What you said was sent as a message.", 7000);
-      return;
-    }
-    toast(lost ? "The call dropped" : "Call ended", 5000);
+    const end = lost ? "The call dropped" : "Call ended";
+    if (unsent) toast(`${end}. ${sent ? "Some of what" : "What"} you said was not sent. Please say it again.`, 7000);
+    else if (sent) toast(`${end}. What you said was sent as a message.`, 7000);
+    else toast(end, 5000);
   }
 
   private teardown(): void {
@@ -836,6 +865,7 @@ class CallSessions {
     this.streamId = this.streamFrames = null;
     this.timing = undefined;
     this.speechVersion = this.floorVersion = undefined;
+    this.speakers.clear();
     this.greetingOpen = false;
     this.greetingPlayed = false;
     if (this.cueTimer) clearInterval(this.cueTimer);
