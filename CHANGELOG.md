@@ -32,6 +32,7 @@ How to keep it:
 
 - Fixed: when a sub-agent stops on a permission prompt or a question in T3 Code, its agent sees at once what is asked: the command, or the tool and its input, and the reason, or the question with its options. Until now it learned only that there was a prompt.
 - Sub-agents write long scripts to a file instead of nesting them in a command, so Claude Code's safety check stops them less often.
+- The agents' rules speak of making and removing projects only on a server where that is turned on (`CREW_FRONT_AGENT`).
 
 ## 0.1.0 (73) - 2026-12-31
 

@@ -469,7 +469,7 @@ export class Agents {
     const name = this.displayName(agent.id);
     const maintainer = this.crewMaintainer();
     const other = maintainer !== null && maintainer !== agent.id ? maintainer : "";
-    return renderSections(text, { maintainsCrew: maintainer === agent.id, crewMaintainer: other !== "" })
+    return renderSections(text, { maintainsCrew: maintainer === agent.id, crewMaintainer: other !== "", projects: this.deps.cfg.frontAgent !== null })
       .replaceAll("{{name}}", () => name)
       .replaceAll("{{id}}", agent.id)
       .replaceAll("{{projectRoot}}", agent.projectRoot)
@@ -609,7 +609,8 @@ export class Agents {
     const { shared, identity } = this.ruleSources(agent);
     const maintainer = this.crewMaintainer();
     const crew = maintainer === null ? "" : maintainer === agent.id ? "\0maintains Crew" : `\0Crew: ${maintainer}`;
-    return createHash("sha256").update(shared).update("\0").update(identity).update(crew).update(t3Host().rules).digest("hex").slice(0, 16);
+    const projects = this.deps.cfg.frontAgent === null ? "" : "\0projects";
+    return createHash("sha256").update(shared).update("\0").update(identity).update(crew).update(projects).update(t3Host().rules).digest("hex").slice(0, 16);
   }
 
   writeRules(agent: AgentConfig): void {

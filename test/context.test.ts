@@ -542,6 +542,26 @@ describe("new contexts", () => {
     assert.notEqual(app.agents.rulesVersion(app.agents.config("beta")), withMaintainer, "naming the agent that maintains Crew is a rules change");
   });
 
+  test("the rules speak of projects only where project commands are on (CREW_FRONT_AGENT)", async () => {
+    const rulesDir = join(repoRoot, "agents");
+    const rules = async (env: Record<string, string>) => {
+      app = makeApp({ fx: fixture({ CREW_RULES_DIR: rulesDir, ...env }) });
+      const alpha = app.agents.config("alpha");
+      const result = { text: app.agents.renderRules(alpha), version: app.agents.rulesVersion(alpha) };
+      await app.cleanup();
+      return result;
+    };
+    const off = await rules({});
+    const on = await rules({ CREW_FRONT_AGENT: "alpha" });
+    assert.doesNotMatch(off.text, /crew project|## Projects|\{\{|\n\n\n/);
+    assert.match(off.text, /\n\n## Other super agents\n/);
+    assert.match(off.text, /\ncrew directory .*\ncrew remember --rule/);
+    for (const line of ["\n## Projects: only for this server's front agent\n", "\ncrew project create <id>", "\ncrew project archive|restore|remove <id>"]) assert.ok(on.text.includes(line), line);
+    assert.doesNotMatch(on.text, /\{\{/);
+    assert.notEqual(on.version, off.version, "turning projects on is a rules change");
+    app = makeApp();
+  });
+
   test("a new context is told to archive the thread it replaces, unless that thread already archived itself", async () => {
     app = makeApp();
     const { alpha } = await boot(app);
