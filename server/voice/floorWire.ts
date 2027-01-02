@@ -5,7 +5,7 @@ import { AGENT_ID, type Environment } from "../config.ts";
 import { UserError } from "../errors.ts";
 import { validDrawingMark } from "../presentation/selection.ts";
 import { PresentationStream } from "../presentation/stream.ts";
-import { validDemoInput, validPresentation } from "../presentation/protocol.ts";
+import { validDemoInput, validLocalData, validPresentation } from "../presentation/protocol.ts";
 import { PEER_HEADER, type PeerChecker } from "../peerKey.ts";
 import type { GuestRequest, Output } from "./floor.ts";
 import type { RoomSeat } from "./room.ts";
@@ -44,7 +44,7 @@ function valid(input: GuestRequest): boolean {
     case "invited": return typeof input.id === "string" && typeof input.result === "string" && input.result.length <= 500;
     case "assign": return typeof input.text === "string" && input.text.length <= 8000 && typeof input.taskId === "string" && /^[\w-]{1,100}$/.test(input.taskId);
     case "words": return typeof input.id === "string" && input.id.length <= 150 && typeof input.text === "string" && input.text.length < 64000 && (input.language == null || /^[\w-]{1,24}$/.test(input.language)) && typeof input.first === "boolean" && (input.refused === undefined || typeof input.refused === "string" && input.refused.length <= 500);
-    case "present": return input.frame?.t === "call.present" && (input.frame.action !== "demo" || validDemoInput(input.frame.input));
+    case "present": return input.frame?.t === "call.present" && (input.frame.action !== "local" || validLocalData(input.frame.data)) && (input.frame.action !== "demo" || validDemoInput(input.frame.input));
     default: return false;
   }
 }
@@ -122,7 +122,7 @@ export class FloorWire {
               const { fieldRules, ...demo } = output.frame.demo as Record<string, unknown>;
               output = { ...output, frame: { ...output.frame, demo } };
             }
-            stream.send(agentId, client, output.frame, () => true, { version, output });
+            stream.send(agentId, client, output.frame, () => true, frame => ({ version, output: { type: "presentation", frame } }));
             return;
           }
           try { send(client, { version, output }); } catch { client.terminate(); }
@@ -133,6 +133,10 @@ export class FloorWire {
           const handle = async () => {
             const { n, version, input } = JSON.parse(data.toString());
             if (!Number.isSafeInteger(n) || !Number.isSafeInteger(version) || !valid(input)) return client.terminate();
+            if (params.get("localDemo") !== "1") {
+              if (input.type === "reserve") delete input.localDemo;
+              if (input.type === "present") delete input.frame.localDemo;
+            }
             if (input.type === "leave" || input.type === "reserve") stream.clear(agentId);
             try {
               await port.request(version, input);
@@ -158,6 +162,7 @@ export class FloorWire {
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const params = new URLSearchParams([["id", own], ["id", agentId], ["demo", "1"]]);
     params.set("demoFields", "1");
+    params.set("localDemo", "1");
     if (group) params.set("group", "1");
     const value = params.toString();
     const headers = { [HEADER]: value, ...(peer ? { [PEER_HEADER]: peer.sign("GET", "/ws", env.name, value) } : {}) };

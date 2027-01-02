@@ -55,7 +55,7 @@ function words(node: SvgNode): string {
     part.name === "tspan" && !hidden(part) ? words(part) : "").join("");
 }
 
-export type Picked = { layer: Layer; object: number; type: string; label: string; id: string };
+export type Picked = { layer: Layer; object: number; type: string; label: string; id: string; sublabel?: string };
 
 export function pick(layer: Layer, object: number): Picked | undefined {
   const nodes = svgNodes(layer.svg);
@@ -86,12 +86,13 @@ export function pick(layer: Layer, object: number): Picked | undefined {
   const id = plain(a.get("id") || node.parent?.attributes.get("id") || "");
   const title = children.find(child => child.name === "title" && child.parent === node);
   const label = plain(a.get("aria-label") ?? "") || (title && plain(words(title))) || (caption && plain(words(caption))) || id || layer.id;
-  return { layer, object, type, label, id };
+  const detail = group && children.find(child => child !== caption && child.parent === node && child.attributes.get("data-sub") === "1" && named(child));
+  return { layer, object, type, label, id, ...(detail && { sublabel: plain(words(detail)) }) };
 }
 
 export function selectionLine(sheet: Drawing, selected: Picked, preview = false): string {
-  const { layer, object, type, label, id } = selected;
-  const data = JSON.stringify({ diagram: plain(sheet.title), layer: layer.id, object, type, label, ...(id && { id }) })
+  const { layer, object, type, label, id, sublabel } = selected;
+  const data = JSON.stringify({ diagram: plain(sheet.title), layer: layer.id, object, type, label, ...(id && { id }), ...(sublabel && { sublabel }) })
     .replace(/[<>\[\]]/g, ch => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
   const purpose = preview ? "Pointing preview only. Never infer a selection from an earlier preview. A question will include its current target if it still applies." :
     "Crew drawing selection for this question only. Use it to resolve references such as “this”.";

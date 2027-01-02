@@ -942,7 +942,7 @@ public actor CrewConnection {
         case .callAudio(let header):
             expectBinary = header
             return
-        case .callPresentation:
+        case .callPresentation, .callDemo:
             continuation.yield(.frame(frame))
             return
         case .callStopAudio(let callId):

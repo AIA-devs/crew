@@ -292,7 +292,7 @@ export function CallStage({
         inert={!open}
         data-phase={stage}
       >
-        <MeetingStage key={meeting.id} session={live.session} call={meeting} floor={meeting.floor}
+        <MeetingStage key={meeting.id} open={open} session={live.session} call={meeting} floor={meeting.floor}
           hostName={live.agentName} phase={stage} agents={agents} legs={legs} servers={servers}
           warning={voiceWarning} otherRing={otherRing} minimize={onMinimize} showInfo={onShowInfo} hangup={hangup} />
       </div>

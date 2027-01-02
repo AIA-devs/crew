@@ -1,5 +1,5 @@
 import { clampSpeechRate } from "./audio/stretch.ts";
-import { Presentations } from "./presentation.ts";
+import { Presentations, type LocalDemoFrame, type Presentation } from "./presentation.ts";
 import { PresentationClock } from "./presentationClock.ts";
 import { parseLook } from "./brand/bird.ts";
 import type { AgentView, ArchivedAgent, Attachment, CallView, ClientFrame, InboxItem, Look, MemoryAction, MemoryView, Message, NewAgentInfo, Phase, Presence, PresenceWhy, ReplyRef, ServerFrame, SleepState, TodoItem, UsageMeter, VoiceView } from "./types.ts";
@@ -55,6 +55,7 @@ type Handlers = {
   message: (m: Message, isNew: boolean) => void;
   call: (c: CallView, prev: CallView | undefined) => void;
   audio: (h: AudioHeader, data: ArrayBuffer) => void;
+  demo: (frame: LocalDemoFrame) => void;
   stopAudio: (callId: string) => void;
   snapshot: () => void;
   open: () => void;
@@ -279,6 +280,7 @@ export class CrewClient {
     message: new Set(),
     call: new Set(),
     audio: new Set(),
+    demo: new Set(),
     stopAudio: new Set(),
     snapshot: new Set(),
     open: new Set(),
@@ -333,7 +335,7 @@ export class CrewClient {
       try {
         fn(...args);
       } catch (err) {
-        console.error(err);
+        if (name !== "demo") console.error(err);
       }
     }
   }
@@ -799,6 +801,18 @@ export class CrewClient {
     return this.isOpen();
   }
 
+  localDemoEpoch(meta: Presentation): number | undefined {
+    if (!this.isOpen() || this.freshSocket || !this.callActive || this.presentations.main()?.meta !== meta) return;
+    return this.presentations.localEpoch(meta, this.state.calls[meta.callId]);
+  }
+
+  localDemo(meta: Presentation, data: Record<string, unknown>): boolean {
+    const { callId, floorVersion, id } = meta;
+    const epoch = this.localDemoEpoch(meta);
+    if (epoch === undefined) return false;
+    return this.rawSend({ t: "call.present", action: "local", callId, floorVersion, id, data: { ...data, epoch } });
+  }
+
   phase(callId: string): Phase | undefined {
     return this.state.phases[callId];
   }
@@ -951,6 +965,14 @@ export class CrewClient {
           this.presentationClock.enqueue(frame, () => this.presentations.accept(frame, this.state.calls[frame.callId], (control) => this.rawSend(control)));
         }
         return;
+      case "call.demo": {
+        const epoch = this.presentations.localEpoch(frame, this.state.calls[frame.callId]);
+        if (epoch !== undefined && this.isOpen() && !this.freshSocket && this.callActive &&
+            frame.data && typeof frame.data === "object" && !Array.isArray(frame.data) && frame.data.epoch === epoch) {
+          this.emit("demo", frame);
+        }
+        return;
+      }
       case "call.phase":
         this.set({ phases: { ...this.state.phases, [frame.callId]: frame.phase } });
         return;
@@ -962,7 +984,7 @@ export class CrewClient {
         this.emit("stopAudio", frame.callId);
         const call = this.state.calls[frame.callId];
         if (floorVersion !== undefined && call?.status === "active" && call.floor?.floorVersion === floorVersion) {
-          this.rawSend({ t: "call.present", action: "sync", callId: frame.callId, floorVersion });
+          this.rawSend({ t: "call.present", action: "sync", callId: frame.callId, floorVersion, localDemo: 1 });
         }
         return;
       }

@@ -32,11 +32,15 @@ type Words = Extract<GuestRequest, { type: "words" }>;
 type Member = { port: Port; version: number; indices: Map<number, number> };
 export type MeetingBird = { agentId: string; environment?: string };
 type Room = {
+  localDemo?: boolean;
+  viewer?: { id: string; token: string };
+  pendingViewers?: Set<string>;
   drawingFloor?: number;
   id: string; anchor: string; floor: MeetingFloor; members: Map<string, Member>; active?: Member;
   refreshed: number; spoke: Map<number, RoomSeat>; discovery?: Promise<void>; pending?: Promise<void>; epoch: number; hands: number; roster: Speaker[]; utterances: Set<string>; tasks: Map<string, { bird: string; id: string; text: string }>;
 };
 type Guest = {
+  localDemo?: boolean;
   id: string;
   version: number;
   emit: Sink;
@@ -247,7 +251,7 @@ export class Meetings {
         if (input.type === "reserve") {
           if (guest) throw moving();
           const id = this.calls.reserve(agentId, version, (output) => emit(version, output));
-          guest = { id, agentId, version, emit, invitations: new Map(), host: input.anchor ? caller + "/" + input.anchor : undefined };
+          guest = { id, agentId, version, emit, localDemo: input.localDemo === 1, invitations: new Map(), host: input.anchor ? caller + "/" + input.anchor : undefined };
           this.guests.set(id, guest);
           return;
         }
@@ -263,8 +267,10 @@ export class Meetings {
             break;
           case "invited": guest.invitations.get(input.id)?.(input.result, input.error); break;
           case "present": {
+            if (input.frame.action === "sync" && input.frame.localDemo === 1) guest.localDemo = true;
+            if (input.frame.action === "disconnect") guest.localDemo = false;
             const accepted = this.onPresent?.(id, { ...input.frame, callId: id, floorVersion: version });
-            if (!accepted && callerAction(input.frame.action)) throw gone();
+            if (!accepted && (callerAction(input.frame.action) || input.frame.action === "local")) throw gone();
             break;
           }
           case "cut": this.calls.bargeIn(id); break;
@@ -337,7 +343,17 @@ export class Meetings {
       if (event.type === "left") { drop(); member.port.close(); return; }
       if (event.type === "hangup") return this.calls.end(room.id);
       if (event.type === "presentation") {
-        if (event.frame?.t === "call.presentation") this.options.present(room.id, { ...event.frame, callId: room.id, agentId: event.frame.id === "" ? "" : seat.agentId, floorVersion: version });
+        if (event.frame?.t === "call.demo") {
+          const data = event.frame.data as Record<string, unknown>;
+          if (!room.localDemo || typeof event.frame.id !== "string" || typeof data?.token !== "string") return;
+          if (data.op === "bind") {
+            if (!room.pendingViewers?.delete(JSON.stringify([version, event.frame.id, data.viewer, data.epoch]))) return;
+            room.viewer = { id: event.frame.id, token: data.token };
+          }
+          if (room.viewer?.id !== event.frame.id || room.viewer.token !== data.token) return;
+        }
+        if (event.frame?.t === "call.presentation" && event.frame.event === "end" && event.frame.id === room.viewer?.id) room.viewer = undefined;
+        if (event.frame?.t === "call.presentation" || event.frame?.t === "call.demo") this.options.present(room.id, { ...event.frame, callId: room.id, agentId: event.frame.id === "" ? "" : seat.agentId, floorVersion: version });
       } else this.calls.relay(room.id, event, member.indices);
     };
     const drop = () => {
@@ -414,7 +430,7 @@ export class Meetings {
     try {
       if (seat.environment || seat.agentId !== room.anchor) {
         member = await this.member(room, seat);
-        await member.port.request(version, { type: "reserve", anchor: room.anchor });
+        await member.port.request(version, { type: "reserve", anchor: room.anchor, ...(room.localDemo ? { localDemo: 1 } : {}) });
         reserved = true;
         member.version = version;
         member.indices.clear();
@@ -683,6 +699,10 @@ export class Meetings {
     return { callId: room.id, to: { agentId: next.agentId, name: next.name, environment: next.environment ?? undefined }, text: handedOff };
   }
 
+  localDemo(id: string): boolean {
+    return this.rooms.get(id)?.localDemo === true || this.guests.get(id)?.localDemo === true;
+  }
+
   canPresent(id: string): boolean {
     return this.guest(id) || (!this.rooms.get(id)?.active && this.calls.get(id)?.status === "active");
   }
@@ -709,16 +729,33 @@ export class Meetings {
     const version = room.floor.floorVersion;
     const automatic = frame.action === "sync" || frame.action === "disconnect";
     if (version !== frame.floorVersion && !(automatic && frame.floorVersion === undefined)) return;
-    if (callerAction(frame.action) && (room.floor.pendingSpeaker || room.floor.pendingVersion !== undefined)) return;
+    if (frame.action === "sync" && frame.localDemo === 1) room.localDemo = true;
+    if (frame.action === "disconnect") {
+      room.localDemo = false;
+      room.viewer = undefined;
+      room.pendingViewers?.clear();
+    }
+    if ((callerAction(frame.action) || frame.action === "local") && (room.floor.pendingSpeaker || room.floor.pendingVersion !== undefined)) return;
     if (frame.action === "select") room.drawingFloor = version;
     if (frame.action === "disconnect") room.drawingFloor = undefined;
+    const activity = frame.action !== "local" || ["take", "release", "back", "forward", "active"].includes(String((frame.data as Record<string, unknown>)?.op));
     if (!room.active) {
-      if (this.onPresent?.(id, frame)) this.calls.presentationActivity(id, version);
+      if (this.onPresent?.(id, frame) && activity) this.calls.presentationActivity(id, version);
       return;
     }
+    let binding: string | undefined;
+    if (frame.action === "local") {
+      const data = frame.data as Record<string, unknown>;
+      if (data.op === "ready" && typeof frame.id === "string" && typeof data.viewer === "string" && typeof data.epoch === "number") {
+        const pending = room.pendingViewers ??= new Set();
+        binding = JSON.stringify([version, frame.id, data.viewer, data.epoch + 1]);
+        if (pending.size >= 8 || pending.has(binding)) return;
+        pending.add(binding);
+      }
+    }
     void room.active.port.request(version, { type: "present", frame: { ...frame, t: "call.present" } }).then(() => {
-      if (callerAction(frame.action)) this.calls.presentationActivity(id, version);
-    }).catch(() => {});
+      if (callerAction(frame.action) || (frame.action === "local" && activity)) this.calls.presentationActivity(id, version);
+    }).catch(() => {}).finally(() => { if (binding) room.pendingViewers?.delete(binding); });
   }
 
   end(id: string, inbound?: Promise<void>): void {

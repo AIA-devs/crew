@@ -6,7 +6,8 @@ import type { Catalog } from "./catalog.ts";
 import { demoNames, demoTarget, LiveDemo } from "./demo.ts";
 import { Board, type DrawOp, type Layer } from "./drawing.ts";
 import { pick, selectionLine, validDrawingMark, validSelection, type DrawingMark, type Picked } from "./selection.ts";
-import { validDemoInput } from "./protocol.ts";
+import { LocalDemo } from "./localDemo.ts";
+import { validDemoInput, validLocalData } from "./protocol.ts";
 
 type Body = Record<string, unknown>;
 type Deps = {
@@ -15,6 +16,7 @@ type Deps = {
   active(agentId: string): CallView | null;
   current(agentId: string, threadId: string): boolean;
   canPresent(callId: string): boolean;
+  localDemo?(callId: string): boolean;
   send(callId: string, frame: Body): boolean;
   speak(callId: string, text: string): void;
   narrate(callId: string, text: string): Promise<number | null>;
@@ -32,7 +34,7 @@ type Live = {
   marks?: Map<string, Picked>;
   pickedAt?: number;
   pointing?: boolean;
-  demo?: LiveDemo;
+  demo?: LiveDemo | LocalDemo;
   title: string;
   expiry?: NodeJS.Timeout;
 };
@@ -149,7 +151,13 @@ export class PresentationService {
       return;
     }
     if (!show || !this.valid(show) || (frame.floorVersion !== undefined && frame.floorVersion !== show.floorVersion)) return;
-    if (frame.action === "sync") return this.publish(show, "snapshot");
+    if (frame.action === "sync") {
+      if (show.demo instanceof LocalDemo && !this.deps.localDemo?.(callId)) {
+        this.leave(callId, true);
+        return;
+      }
+      return this.publish(show, "snapshot");
+    }
     if (frame.action === "markDrawing") {
       if (show.selected && validDrawingMark(frame) && show.floorVersion === frame.floorVersion && !this.disconnected.has(callId)) {
         const marks = show.marks ??= new Map<string, Picked>();
@@ -159,7 +167,15 @@ export class PresentationService {
       return;
     }
     if (frame.id !== show.id) return;
-    if (frame.action === "demo") {
+    if (frame.action === "local") {
+      if (frame.floorVersion === show.floorVersion && !this.disconnected.has(callId) && show.demo instanceof LocalDemo &&
+          validLocalData(frame.data) && show.demo.control(frame.data)) {
+        if (["take", "release", "back", "forward", "active"].includes(String(frame.data.op))) this.touch(show);
+        return true;
+      }
+      return;
+    }
+    if (frame.action === "demo" && show.demo instanceof LiveDemo) {
       if (frame.floorVersion === show.floorVersion && !this.disconnected.has(callId) && validDemoInput(frame.input) &&
           show.demo?.input(frame.input, () => this.valid(show) && !this.disconnected.has(callId))) {
         this.touch(show);
@@ -267,9 +283,14 @@ export class PresentationService {
       const origin = demoTarget(config.demoApps, agentId, body.target, config.port);
       if (current?.demo) throw new UserError("Stop the current demo before starting another.", 409);
       const show: Live = { ...owner, id: randomUUID(), rev: 0, title: String(body.target) };
-      const demo = new LiveDemo(origin, () => this.publish(show, "update"), () => {
-        if (this.live.get(callId) === show) this.leave(callId, true);
-      });
+      const publish = () => this.publish(show, "update");
+      const demo = this.deps.localDemo?.(callId)
+        ? new LocalDemo(origin, publish, data => this.deps.send(callId, {
+            t: "call.demo", callId, agentId, floorVersion: owner.floorVersion, id: show.id, data,
+          }), () => this.valid(show) && !this.disconnected.has(callId))
+        : new LiveDemo(origin, publish, () => {
+            if (this.live.get(callId) === show) this.leave(callId, true);
+          });
       show.demo = demo;
       this.leave(callId);
       this.live.set(callId, show);

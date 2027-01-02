@@ -74,7 +74,18 @@ export function validDemoInput(value: unknown): value is DemoInput {
   }
 }
 
+export function validLocalData(value: unknown, output = false): value is Fields {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { epoch, op } = value as Fields;
+  const kinds = output ? ["bind", "run", "state", "back", "forward", "cancel", "response", "denied"]
+    : ["ready", "edited", "active", "request", "loaded", "failed", "view", "take", "release", "back", "forward", "result"];
+  return positive(epoch) && typeof op === "string" && kinds.includes(op) && Buffer.byteLength(JSON.stringify(value)) <= 160 * 1024;
+}
+
 function demo(value: unknown) {
+  if (fields(value, ["local", "action", "paused", "caller", "epoch", "jpeg"]) && value.local === true) {
+    return title(value.action) && typeof value.paused === "boolean" && typeof value.caller === "boolean" && positive(value.epoch) && value.jpeg === "";
+  }
   if (!fields(value, ["action", "paused", "cursor", "jpeg", "caller", "epoch", "field", "fieldRules"]) || typeof value.paused !== "boolean" ||
       !title(value.action) || typeof value.jpeg !== "string" || value.jpeg.length > 700000 ||
       (value.jpeg && (!value.jpeg.startsWith("/9j/") || !/^[a-zA-Z0-9+/]+=*$/.test(value.jpeg)))) return false;
@@ -92,6 +103,9 @@ function demo(value: unknown) {
 }
 
 export function validPresentation(frame: unknown): boolean {
+  if (fields(frame, ["t", "callId", "agentId", "id", "floorVersion", "data"]) && frame.t === "call.demo") {
+    return typeof frame.id === "string" && frame.id.length > 0 && frame.id.length <= 64 && validLocalData(frame.data, true);
+  }
   if (!fields(frame, ["t", "callId", "agentId", "floorVersion", "id", "rev", "event", "title", "kind", "item", "sheet", "demo", "op"])) return false;
   if (frame.t !== "call.presentation" || typeof frame.id !== "string" || frame.id.length > 64 || !title(frame.title) ||
       typeof frame.rev !== "number" || !Number.isSafeInteger(frame.rev) || frame.rev < 0 ||

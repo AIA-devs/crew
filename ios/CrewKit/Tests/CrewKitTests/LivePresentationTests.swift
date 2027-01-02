@@ -268,7 +268,7 @@ final class LivePresentationTests: XCTestCase {
     @MainActor
     func testIncrementalDrawingKeepsOrderAndFocus() async throws {
         let display = PresentationDisplay()
-        XCTAssertEqual(display.bind(a)?.encoded(), #"{"action":"sync","callId":"home","floorVersion":1,"t":"call.present"}"#)
+        XCTAssertEqual(display.bind(a)?.encoded(), #"{"action":"sync","callId":"home","floorVersion":1,"localDemo":1,"t":"call.present"}"#)
         XCTAssertNil(display.bind(a))
         XCTAssertNil(display.receive(try frame(sheet, on: a, rev: 1, event: "start")))
         XCTAssertTrue(try XCTUnwrap(display.drawing).animate)

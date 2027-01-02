@@ -32,11 +32,13 @@ function measureObjects(state) {
   const origin = state.group.getScreenCTM();
   if (!origin?.a || !origin.d) return;
   state.bounds = null;
+  state.panelBounds = null;
   for (const item of state.targets.values()) item.bounds = null;
   for (const part of state.parts) {
     if (!part.rect || part.element.hasAttribute("data-caption")) part.rect = boundsOf(part, origin);
     const rect = part.rect;
-    state.bounds = union(state.bounds, rect);
+    if (state.panel?.contains(part.element)) state.panelBounds = union(state.panelBounds, rect);
+    else state.bounds = union(state.bounds, rect);
     if (part.item) part.item.bounds = union(part.item.bounds, rect);
   }
   state.moved = false;
@@ -56,19 +58,57 @@ function frameDrawing(states, animate) {
   fitView(animate ? states : null);
 }
 
+function shifted(rect, x, y) {
+  return { left:rect.left+x, top:rect.top+y, right:rect.right+x, bottom:rect.bottom+y };
+}
+
+function targetBounds(item) {
+  const layer = layers.get(item.layer);
+  if (layer?.large && item.node === layer.owner) return layer.large;
+  if (!item.bounds || !layer?.panel?.contains(item.node)) return item.bounds;
+  return layer.offset ? shifted(item.bounds,layer.offset.x,layer.offset.y) : null;
+}
+
 function fitView(added) {
   const width = stage.clientWidth, height = stage.clientHeight;
   if (!width || !height) return;
-  let rect = null, fixed = 0;
+  let rect = null, fixed = 0, cap = Infinity, preview;
   for (const layer of layers.values()) {
-    rect = union(rect, layer.bounds);
+    let bounds = layer.bounds;
+    if (layer.panel) {
+      const expanded = !!layer.panelBounds && !!selected && (layer.owner === selected.node || layer.panel.contains(selected.node));
+      layer.owner.setAttribute("aria-expanded", String(expanded));
+      layer.panel.style.display = expanded ? "" : "none";
+      layer.group.classList.toggle("rv-drill", expanded && !!layer.drill);
+      if (expanded) preview = layer;
+      else layer.offset = null;
+      if (layer.drill) {
+        const {x,y,transform} = layer.drill;
+        const b = targets.get(layer.owner)?.bounds;
+        layer.large = null;
+        if (expanded && b) {
+          const factor = 1.65;
+          layer.owner.setAttribute("transform",`translate(${x} ${y}) scale(${factor}) translate(${-x} ${-y}) ${transform}`);
+          bounds = layer.large = {left:x+(b.left-x)*factor, right:x+(b.right-x)*factor, top:y+(b.top-y)*factor, bottom:y+(b.bottom-y)*factor};
+        } else layer.owner.setAttribute("transform",transform);
+      }
+    }
+    rect = union(rect, bounds);
+    cap = Math.min(cap, layer.maxZoom ?? Infinity);
     fixed = Math.max(fixed, layer.fixed);
   }
   if (!rect) { camera = null; return; }
+  if (preview) {
+    const b = preview.panelBounds;
+    const x = (rect.left+rect.right-b.left-b.right)/2, y = rect.bottom+64-b.top;
+    preview.offset = {x,y};
+    preview.panel.setAttribute("transform",`translate(${x} ${y})`);
+    rect = union(rect,shifted(b,x,y));
+  }
   const pad = Math.min(Math.min(width, height) * .1, Math.max(8, Math.min(20, Math.min(width, height) * .03)) + fixed / 2);
   const zoomW = (width - 2 * pad) / Math.max(.01, rect.right - rect.left);
   const zoomH = (height - 2 * pad) / Math.max(.01, rect.bottom - rect.top);
-  const zoom = Math.min(zoomW, zoomH);
+  const zoom = Math.min(zoomW, zoomH, cap);
   const cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
   const old = camera;
   if (old && old.width === width && old.height === height &&
@@ -122,8 +162,9 @@ function objectsOf(state, seen) {
   state.parts = [];
   state.lines = new Map();
   state.fixed = 0;
-  const ordinal = new Map();
-  state.group.querySelectorAll("*").forEach((node, i) => ordinal.set(node, i));
+  const ordinal = state.ordinal ?? new Map();
+  if (!state.ordinal) state.group.querySelectorAll("*").forEach((node, i) => ordinal.set(node, i));
+  state.ordinal = null;
   const painted = color => color !== "none" && !/(?:^rgba\(.*?,|\/)\s*0\)$/.test(color);
   const visible = new Map();
   function ink(entry) {
@@ -160,6 +201,7 @@ function objectsOf(state, seen) {
       if (parent.hasAttribute("data-object")) node = parent;
     }
     const object = ordinal.get(node);
+    if (object === undefined) continue;
     let item = state.targets.get(object);
     if (!item) {
       const type = node.getAttribute("data-object") || (node.matches(".arrow, .arrow2") ? "arrow" : node.localName);
@@ -168,7 +210,8 @@ function objectsOf(state, seen) {
         node.localName === "text" ? node : next?.localName === "text" && visible.has(next) ? next : null;
       const name = node.getAttribute("aria-label")?.trim() || (node.firstElementChild && node.querySelector(":scope > title")?.textContent.trim()) || visible.get(caption) ||
         node.id || state.id + " " + (object + 1);
-      const label = (name + ", " + type).replace(/\s+/g, " ").trim().slice(0, 240);
+      const sub = visible.get(node.querySelector(':scope > text[data-sub="1"]'));
+      const label = (name + (sub ? ", " + sub : "") + ", " + type).replace(/\s+/g, " ").trim().slice(0, 240);
       item = { node, layer: state.id, object, label };
       state.targets.set(object, item);
       targets.set(node, item);
@@ -185,7 +228,31 @@ function forgetObjects(state) {
   for (const item of state.targets?.values() ?? []) item.node.removeAttribute("tabindex");
 }
 
-function outline(ring, b, pad) {
+function brackets(x, y, w, h) {
+  const a = Math.min(10, w / 3, h / 3);
+  return `M${x} ${y+a}v${-a}h${a}M${x+w-a} ${y}h${a}v${a}M${x+w} ${y+h-a}v${a}h${-a}M${x+a} ${y+h}h${-a}v${-a}`;
+}
+
+function lineSign(line, x, y, focus) {
+  const matrix = line.getScreenCTM(), length = lengthOf(line);
+  if (!matrix || !length) return;
+  const points = [];
+  for (let i=0; i<=48; i++) {
+    const p = line.getPointAtLength(i * length / 48).matrixTransform(matrix);
+    points.push({ x: p.x - x, y: p.y - y });
+  }
+  const d = points.map((p,i)=>(i?"L":"M")+p.x+" "+p.y).join("");
+  const rail = make("path", { d, fill:"none", stroke:"currentColor", "stroke-width":focus ? 8 : 6, opacity:focus ? .20 : .35, "stroke-linejoin":"round" });
+  function bar(a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const k = 4 / (Math.hypot(dx,dy) || 1);
+    return `M${a.x+dy*k} ${a.y-dx*k}l${-2*dy*k} ${2*dx*k}`;
+  }
+  return [rail,make("path",{d:bar(points[0],points[1]),stroke:"currentColor","stroke-width":2})];
+}
+
+function outline(ring, item, pad) {
+  const b = item && targetBounds(item);
   ring.hidden = !b || !camera;
   if (ring.hidden) return;
   const { cx, cy, zoom, width, height } = camera;
@@ -193,12 +260,25 @@ function outline(ring, b, pad) {
   const x = ((b.left + b.right) / 2 - cx) * zoom + (width - w) / 2;
   const y = ((b.top + b.bottom) / 2 - cy) * zoom + (height - h) / 2;
   Object.assign(ring.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+  const node = item.node;
+  const line = node.matches(".rv-edge") ? node.querySelector(".rv-line") : node.matches(".arrow, .arrow2") ? node : null;
+  const sign = line && OPEN.has(line.localName) && lineSign(line, x, y, ring === keyboard);
+  const card = node.classList.contains("rv-node");
+  ring.classList.toggle("is-line", !!sign);
+  ring.classList.toggle("is-card", card);
+  ring.replaceChildren();
+  if (sign || (!card && ring === selection && w > 24 && h > 20)) {
+    const svg = make("svg", {width:"100%",height:"100%", "aria-hidden":"true"});
+    if (sign) svg.append(...sign);
+    else svg.append(make("path",{d:brackets(0,0,w,h), fill:"none",stroke:"currentColor","stroke-width":2.5}));
+    ring.append(svg);
+  }
 }
 
 function highlight() {
   const active = interactive() && document.activeElement?.matches(":focus-visible") ? targets.get(document.activeElement) : null;
-  outline(keyboard, active?.bounds, 10);
-  outline(selection, selected?.bounds, 3);
+  outline(keyboard, active, active?.node.classList.contains("rv-node") ? 4 : 10);
+  outline(selection, selected, 4);
 }
 
 document.addEventListener("focusin", highlight);
@@ -206,10 +286,12 @@ document.addEventListener("focusout", () => { keyboard.hidden = true; });
 
 function mark(item) {
   if (item === selected) return;
+  const panel = layers.get(selected?.layer)?.panel || layers.get(item?.layer)?.panel;
   selected?.node.setAttribute("aria-pressed", "false");
   selected = item;
   selected?.node.setAttribute("aria-pressed", "true");
-  highlight();
+  if (panel) fitView(null);
+  else highlight();
 }
 
 function reconcileSelection(message) {
@@ -222,7 +304,11 @@ function select(item) {
   if (!interactive() || pending?.kind === "replace") return;
   if (item && layers.get(item.layer)?.targets.get(item.object) !== item) return;
   if (!item && !selected) return;
-  mark(item === selected ? null : item);
+  const state = layers.get(selected?.layer);
+  const back = state?.panel && state.owner === item?.node && state.panel.contains(selected.node);
+  const next = item === selected || back ? null : item;
+  if (!next && state?.panel?.contains(document.activeElement)) state.owner.focus({ preventScroll:true });
+  mark(next);
   const message = { crewSheet: 1, type: "select", rev: revision, layer: selected?.layer ?? null, object: selected?.object ?? null };
   if (framed) window.parent.postMessage(message, "*");
   else window.webkit?.messageHandlers?.crewDrawing?.postMessage(message);
@@ -240,11 +326,14 @@ function nearby(x, y) {
   const gap = r => Math.hypot(Math.max(0, r.left - x, x - r.right), Math.max(0, r.top - y, y - r.bottom));
   for (const state of [...layers.values()].reverse()) {
     for (const item of [...state.targets.values()].reverse()) {
-      const b = item.bounds, near = distance / zoom;
+      if (state.panel?.style.display === "none" && state.panel.contains(item.node)) continue;
+      if (state.drill && state.panel.style.display !== "none" && item.node !== state.owner && !state.panel.contains(item.node)) continue;
+      const b = targetBounds(item), near = distance / zoom;
       if (!b || worldX < b.left - near || worldX > b.right + near || worldY < b.top - near || worldY > b.bottom + near) continue;
       const r = item.node.getBoundingClientRect();
       if (x < r.left - distance || x > r.right + distance || y < r.top - distance || y > r.bottom + distance) continue;
-      const line = item.node.localName === "g" ? item.node.querySelector("path, line, polyline") : item.node;
+      const line = item.node.classList.contains("rv-node") ? null :
+        item.node.localName === "g" ? item.node.querySelector("path, line, polyline") : item.node;
       let d = gap(r);
       if (line && OPEN.has(line.localName)) {
         if (++lines > 48) continue;

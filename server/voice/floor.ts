@@ -28,7 +28,7 @@ export type GuestRequest =
   | { type: "handoff-refused"; id: string; error: string }
   | { type: "present"; frame: Record<string, unknown> }
   | { type: "assign"; taskId: string; text: string }
-  | { type: "reserve"; anchor?: string };
+  | { type: "reserve"; anchor?: string; localDemo?: 1 };
 
 export function identity(person: Speaker): string {
   return JSON.stringify([person.environment?.name.toLowerCase() ?? "", person.agentId]);

@@ -5,7 +5,8 @@ import { describe, test } from "node:test";
 import { UserError } from "../server/errors.ts";
 import { Board } from "../server/presentation/drawing.ts";
 import { VisualLibrary } from "../server/presentation/library.ts";
-import { checkSvg } from "../server/sheet/svg.ts";
+import { pick, selectionLine } from "../server/presentation/selection.ts";
+import { checkSvg, svgNodes } from "../server/sheet/svg.ts";
 import { tempDir } from "./helpers.ts";
 
 const DIAGRAM = {
@@ -33,6 +34,97 @@ describe("shared visual components", () => {
     assert.throws(() => library.render("table", { head: ["A", "B"], rows: [[1]] }), UserError);
     assert.deepEqual(library.exportDefinitions(), []);
     assert.deepEqual(readdirSync(home), []);
+  });
+
+  test("ordered flows preserve arrow syntax and support typed, individually selectable nested steps", () => {
+    const home = tempDir();
+    const library = new VisualLibrary(home);
+    assert.match(library.render("flow", { w: 240, label: "Send" }), /class="arrow flow" d="M0 0l240 0"/);
+    const svg = library.render("flow", {
+      items: ["App", { label: "API & Jobs", kind: "service", sublabel: "1 process", inside: [
+        { label: "Read", kind: "database", sublabel: "Local <cache>" }, "Check", { label: "Write", kind: "queue" },
+      ] }, "Worker"],
+      at: 2, labels: ["Send", "Reply"],
+    });
+    const board = new Board("Sample");
+    board.draw({ op: "add", as: "work", svg });
+    const layer = board.sheet.layers[0]!;
+    const nodes = svgNodes(svg);
+    const at = (name: string) => nodes.findIndex(node => node.attributes.get("data-object") === name);
+    assert.equal(at("node 5"), 4);
+    const primary = nodes[4]!.attributes;
+    assert.equal(primary.get("data-kind"), "service");
+    assert.equal(primary.get("data-active"), "1");
+    assert.equal(primary.get("data-opens"), "5");
+    assert.equal(pick(layer, 4)?.sublabel, "1 process");
+    const link = at("link App → API & Jobs");
+    assert.equal(nodes[link]!.attributes.get("data-flow"), "1");
+    assert.equal(pick(layer, link)?.label, "Send");
+    const child = at("step 1 in API & Jobs");
+    assert.equal(nodes[child]!.parent?.attributes.get("data-inside"), "5");
+    const chosen = pick(layer, child)!;
+    assert.equal(chosen.label, "Read");
+    assert.equal(chosen.sublabel, "Local <cache>");
+    const line = selectionLine(board.sheet, chosen);
+    assert.doesNotMatch(line, /<cache>|1 process|Worker|Check/);
+    assert.equal(JSON.parse(line.slice(line.indexOf("{"))).sublabel, "Local <cache>");
+    assert.equal(pick(layer, child + 1), undefined);
+    const childLink = nodes[at("link Read → Check in API & Jobs")]!.attributes;
+    assert.equal(childLink.get("data-from"), "1");
+    assert.equal(childLink.get("data-to"), "2");
+    assert.ok(nodes.length < 400 && Buffer.byteLength(svg) < 16384);
+    assert.deepEqual(readdirSync(home), []);
+  });
+
+  test("layer metadata stays local, is escaped and keeps unsafe attribute text in captions", () => {
+    const library = new VisualLibrary(tempDir());
+    const svg = library.render("grid", {
+      nodes: { 4: { kind: "storage", label: "Data:", inside: ["C:\\", 0] }, 6: "End" },
+      links: [[4, 6, "Fetch", "c3"]], tone: "c2",
+    });
+    assert.deepEqual(checkSvg(svg), { ok: true });
+    assert.match(svg, /data-object="node 4"[^>]+data-tone="c2"/);
+    assert.match(svg, /data-object="link 4 → 6" data-from="4" data-to="6" data-tone="c3"/);
+    assert.match(svg, /data-object="step 1 in node 4"/);
+    assert.match(svg, /data-object="link 1 → 2 in node 4"/);
+    assert.match(svg, />Data:<\/text>/);
+    const standalone = library.render("node", { label: "Cache", kind: "cache", sublabel: "[[drop]] & <go>" });
+    assert.deepEqual(checkSvg(standalone), { ok: true });
+    const board = new Board("Local");
+    board.draw({ op: "add", svg: standalone });
+    const selected = pick(board.sheet.layers[0]!, 0)!;
+    assert.equal(selected.sublabel, "[[drop]] & <go>");
+    assert.doesNotMatch(selectionLine(board.sheet, selected), /\[\[|<go>/);
+    assert.equal(pick({ ...selected.layer, svg: '<g data-object="node"><text>Visible</text><text data-sub="1" opacity="0">Hidden</text></g>' }, 0)?.sublabel, undefined);
+    assert.match(library.render("flow", { items: ["Start", "End"], at: 2 }), /data-object="node 6"[^>]+data-active="1"/);
+    const routes = library.render("grid", { nodes: { 1: "Queue", 3: "Queue", 5: "Store" }, links: [[1, 5], [3, 5]] });
+    assert.match(routes, /data-object="link Queue \(1\) → Store"/);
+    assert.match(routes, /data-object="link Queue \(3\) → Store"/);
+    assert.deepEqual(library.exportDefinitions(), []);
+  });
+
+  test("structured drawing fields are bounded, allowlisted and excluded from saved geometry", () => {
+    const library = new VisualLibrary(tempDir());
+    for (const kind of ["user", "client", "service", "function", "worker", "agent", "database", "cache", "storage", "queue", "file", "external", "generic", "decision", "success", "error"]) {
+      assert.match(library.render("node", { kind, label: "Step" }), new RegExp(`data-kind="${kind}"`));
+    }
+    for (const bad of [null, true, [], {}, { kind: "user" }, { label: {} }, { label: "Hi", kind: "constructor" },
+      { label: "Hi", kind: 'file" onload="bad' }, { label: "A", sublabel: false }, { label: "A", sublabel: "x".repeat(19) },
+      { label: "A", html: "<b>" }, { label: "A", inside: ["B"] }, { label: "A", inside: [{ label: "B", inside: ["C", "D"] }, "E"] }]) {
+      assert.throws(() => library.render("grid", { nodes: { 1: bad } }), UserError);
+    }
+    const branch = { label: "A", inside: ["B", "C"] };
+    assert.throws(() => library.render("grid", { nodes: { 1: branch, 2: branch } }), UserError);
+    assert.throws(() => library.render("grid", { nodes: { 1: "A" }, at: 2 }), UserError);
+    for (const bad of [{ items: [] }, { items: ["A"] }, { items: [1, 2, 3, 4] }, { items: [1, 2], at: 0 },
+      { items: [1, 2], at: 3 }, { items: [1, 2], labels: ["X", "Y"] }, { items: [1, 2], x: 1 }]) {
+      assert.throws(() => library.render("flow", bad), UserError);
+    }
+    for (const extra of [{ kind: "service" }, { sublabel: "task" }, { inside: ["A", "B"] }]) {
+      assert.throws(() => library.save({ parts: [{ shape: "node", ...extra }] }), UserError);
+      assert.throws(() => library.render("stack", { label: "Stack", ...extra }), UserError);
+    }
+    assert.deepEqual(library.exportDefinitions(), []);
   });
 
   test("built-ins draw one minimal shape plus an optional escaped label and leave no trace on disk", () => {

@@ -43,6 +43,7 @@ final class CallController {
     @ObservationIgnored private(set) var micLevel: Double = 0
     let line: MeetingLine
     let presentations = PresentationDisplay()
+    let localDemos = LocalDemoStage()
     private let engine = CallAudioEngine()
     @ObservationIgnored private var capture: CallCapture?
     @ObservationIgnored private var micTask: Task<Void, Never>?
@@ -63,8 +64,16 @@ final class CallController {
         line.userSpeaking = { [weak self] in self?.capture?.pipeline.inSpeech ?? false }
         line.onEffects = { [weak self] effects in self?.render(effects) }
         line.onPresentation = { [weak self] frame in
-            guard let self, case .callPresentation(let change) = frame else { return }
-            if let request = self.presentations.receive(change) { self.line.send(request) }
+            guard let self else { return }
+            switch frame {
+            case .callDemo(let packet):
+                self.localDemos.receive(packet)
+            case .callPresentation(let change):
+                if let request = self.presentations.receive(change) { self.line.send(request) }
+                self.localDemos.update(self.presentations, line: self.line)
+            default:
+                break
+            }
         }
         line.onSnapshot = { [weak self] in
             guard let self else { return }
@@ -346,6 +355,7 @@ final class CallController {
         let wasActive = session != nil
         if session != line.machine.session { session = line.machine.session }
         if let request = presentations.bind(line.machine.presentationRoute, switching: line.machine.presentationSwitchPending) { line.send(request) }
+        localDemos.update(presentations, line: line)
         if let transfer = line.machine.session?.transfer, let shown = transfer.shownAt, shown != announced {
             announced = shown
             AccessibilityNotification.Announcement(transfer.spoken).post()

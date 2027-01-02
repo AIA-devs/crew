@@ -16,6 +16,7 @@ struct PresentationPane: View {
     @Environment(CrewModel.self) private var model
 
     private var display: PresentationDisplay { model.calls.presentations }
+    private var local: LocalDemoStage { model.calls.localDemos }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,8 +27,11 @@ struct PresentationPane: View {
                 .accessibilityAddTraits(presentation.frozen ? .isImage : [])
             if !presentation.frozen, let live = display.active, !live.frozen, let demo = display.demo {
                 HStack(spacing: 4) {
-                    if let other = display.thumbnail { thumbnail(other, small: demo.inputEpoch != nil) }
-                    if let epoch = demo.inputEpoch {
+                    if let other = display.thumbnail { thumbnail(other, small: demo.inputEpoch != nil || demo.localEpoch != nil) }
+                    if let page = local.page, page.share.id == live.id, demo.localEpoch != nil, !demo.paused {
+                        LocalDemoTools(page: page, caller: demo.caller == true)
+                            .disabled(!page.ready || display.localEpoch(for: live) == nil)
+                    } else if let epoch = demo.inputEpoch {
                         DemoTools(demo: demo, presenter: live.presenter.name) { input in
                             model.calls.sendDemoInput(input, epoch: epoch, for: live)
                         }
@@ -71,8 +75,27 @@ struct PresentationPane: View {
                     model.calls.selectDrawing(message, for: share)
                 }
             } else if let demo = display.demo(for: share) {
-                PresentationDemo(demo: demo, frozen: !display.canSendDemoInput(for: share), compact: compact) { input, epoch in
-                    model.calls.sendDemoInput(input, epoch: epoch, for: share)
+                if demo.localEpoch != nil {
+                    if !compact, let page = local.page, page.share.id == share.id {
+                        ZStack {
+                            LocalDemoView(page: page)
+                            if page.failed {
+                                Button("Retry demo") { page.retry() }
+                                    .buttonStyle(.bordered)
+                                    .disabled(display.localEpoch(for: share) == nil)
+                            } else if !page.ready && !share.frozen && !demo.paused {
+                                ProgressView()
+                            }
+                        }
+                    } else if let image = local.previews[share.id] {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    } else {
+                        Image(systemName: "display").foregroundStyle(.secondary)
+                    }
+                } else {
+                    PresentationDemo(demo: demo, frozen: !display.canSendDemoInput(for: share), compact: compact) { input, epoch in
+                        model.calls.sendDemoInput(input, epoch: epoch, for: share)
+                    }
                 }
             } else {
                 ProgressView()
@@ -84,7 +107,9 @@ struct PresentationPane: View {
 
     private func thumbnail(_ other: LivePresentation, small: Bool = false) -> some View {
         Button {
+            local.remember(presentation)
             display.swap()
+            local.update(display, line: model.calls.line)
         } label: {
             HStack(spacing: 6) {
                 surface(other, compact: true)
@@ -127,6 +152,34 @@ struct PresentationPane: View {
         .disabled(display.control(action, for: live) == nil)
         .accessibilityLabel(Text(label))
         .accessibilityHint(Text(live.presenter.name))
+    }
+}
+
+private struct LocalDemoTools: View {
+    let page: LocalDemoPage
+    let caller: Bool
+
+    var body: some View {
+        Text(caller ? "You’re in control" : "Tap to try")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        MeetingButton(icon: caller ? "arrow.uturn.backward" : "hand.tap",
+                      label: caller ? "Give control back to \(page.share.presenter.name)" : "Take control of the demo",
+                      selected: caller) {
+            page.control(caller ? .release : .take)
+        }
+        Menu {
+            Button("Go back", systemImage: "chevron.left") { page.control(.back) }
+            Button("Go forward", systemImage: "chevron.right") { page.control(.forward) }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Navigate the demo")
     }
 }
 

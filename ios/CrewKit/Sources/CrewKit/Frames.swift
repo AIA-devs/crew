@@ -46,6 +46,7 @@ public enum ServerFrame: Hashable, Sendable {
     case callPhase(callId: String, phase: CallPhase)
     case callAudio(CallAudioHeader)
     case callPresentation(PresentationFrame)
+    case callDemo(LocalDemoMessage)
     case callStopAudio(callId: String)
     case callMoved(callId: String)
     case banner(level: BannerLevel, text: String)
@@ -78,6 +79,7 @@ public enum ServerFrame: Hashable, Sendable {
         case .callPhase: return "call.phase"
         case .callAudio: return "call.audio"
         case .callPresentation: return "call.presentation"
+        case .callDemo: return "call.demo"
         case .callStopAudio: return "call.stopAudio"
         case .callMoved: return "call.moved"
         case .banner: return "banner"
@@ -125,6 +127,10 @@ private struct RawFrame: Decodable {
                 let error = c.lenient(String.self, .error) ?? "Crew could not confirm the settings. Refresh to check."
                 frame = .subscriptionsResult(nonce: nonce, result: .failed(error))
             }
+            return
+        }
+        if type == "call.demo" {
+            frame = .callDemo(try LocalDemoMessage(from: decoder))
             return
         }
         if type == "call.presentation" {
@@ -325,6 +331,7 @@ public enum ClientFrame: Hashable, Sendable {
     case callSwitch(callId: String, to: SwitchTarget, clientId: String)
     case callDrawingSelection(callId: String, floorVersion: Int, id: String, rev: Int, selection: LiveDrawing.Selection?)
     case callPresent(callId: String, floorVersion: Int, id: String?, action: PresentationAction)
+    case localDemo(callId: String, floorVersion: Int, id: String, data: LocalDemoData)
     case demoInput(callId: String, floorVersion: Int, id: String, epoch: Int, input: DemoInput)
     case read(agentId: String)
     case pong
@@ -461,8 +468,12 @@ public enum ClientFrame: Hashable, Sendable {
         case .callPresent(let callId, let floorVersion, let id, let action):
             var object: [String: JSONValue] = ["t": "call.present", "callId": .string(callId), "floorVersion": .number(Double(floorVersion)), "action": .string(action.rawValue)]
             if let id { object["id"] = .string(id) }
+            if action == .sync { object["localDemo"] = 1 }
             if action == .resume { object["interactive"] = true }
             return .object(object)
+        case .localDemo(let callId, let floorVersion, let id, let data):
+            return ["t": "call.present", "callId": .string(callId), "floorVersion": .number(Double(floorVersion)),
+                    "id": .string(id), "action": "local", "data": data.value]
         case .demoInput(let callId, let floorVersion, let id, let epoch, let input):
             return ["t": "call.present", "callId": .string(callId), "floorVersion": .number(Double(floorVersion)),
                     "id": .string(id), "action": "demo", "input": input.json(epoch: epoch)]

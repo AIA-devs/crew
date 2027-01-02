@@ -14,6 +14,13 @@ How to keep it:
 
 ## Unreleased
 
+## 0.1.0 (78) - 2027-01-02
+
+### Web and iPhone
+
+- Live demos open on your device, so you can tap, type and scroll directly in the app and hand the same page back to the bird.
+- Meeting diagrams rearrange branches to fit your screen and let you open a node to ask about the steps inside.
+
 ## 0.1.0 (76) - 2027-01-02
 
 ### Web and iPhone

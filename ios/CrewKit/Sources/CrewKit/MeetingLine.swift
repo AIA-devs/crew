@@ -302,7 +302,7 @@ public final class MeetingLine {
             onSnapshot?()
         case .frame(let frame):
             switch frame {
-            case .callPresentation:
+            case .callPresentation, .callDemo:
                 onPresentation?(frame)
             case .banner(.error, let text) where machine.session != nil:
                 submit([.toast(text)])

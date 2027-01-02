@@ -142,8 +142,9 @@ export const commandTable = (owner: string): Command[] => [
   crew draw [--new [title]|--on <share>] [--as id] [--say sentence] use <key> [params JSON|-]
   crew draw --on <share> --focus <id|off> | --erase <ids> | --clear | --title <title> | --close
   crew draw list [query] | save <generic geometry JSON|-> | pull <Server>
+  crew draw --new "Uploads" --as route use flow '{"items":["Browser",{"label":"API","kind":"service","inside":["Check","Save"]}],"labels":["Send"]}'
+  crew draw --on <share> --as route use grid '{"nodes":{"4":"Browser","5":"API","6":"Storage","8":"Queue","9":"Worker"},"links":[[4,5,"Send"],[5,6,"Save"],[5,8],[8,9,"Run"]],"at":5}'
   crew draw --new use strip '{"items":[2,4,8],"at":1}'
-  crew draw --new use grid '{"nodes":{"1":"A","3":"B"},"links":[[1,3,"Read"]]}'
   crew draw --new use table '{"head":["Item","Qty"],"rows":[["Pen",2]]}'`,
   },
   {

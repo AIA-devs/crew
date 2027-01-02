@@ -213,6 +213,7 @@ public struct PresentationFrame: Decodable, Hashable, Sendable {
     }
 
     public struct Demo: Decodable, Hashable, Sendable {
+        public let local: Bool?
         public let jpeg: String
         public let cursor: Cursor?
         public let paused: Bool
@@ -222,8 +223,14 @@ public struct PresentationFrame: Decodable, Hashable, Sendable {
         public let field: Int?
         public let fieldRules: DemoFieldRules?
 
+        public var localEpoch: Int? {
+            guard local == true, jpeg.isEmpty, caller != nil, cursor == nil, field == nil, fieldRules == nil,
+                  let epoch, epoch > 0, epoch < 9_007_199_254_740_992 else { return nil }
+            return epoch
+        }
+
         public var inputEpoch: Int? {
-            guard !paused, !jpeg.isEmpty, let caller, let epoch, epoch > 0, epoch < 9_007_199_254_740_992 else { return nil }
+            guard local != true, !paused, !jpeg.isEmpty, let caller, let epoch, epoch > 0, epoch < 9_007_199_254_740_992 else { return nil }
             if let field, !caller || field <= 0 || field >= 9_007_199_254_740_992 { return nil }
             if let fieldRules, field == nil || !(0...256).contains(fieldRules.maxLength) { return nil }
             return epoch
@@ -369,6 +376,33 @@ public final class PresentationDisplay {
                                      id: presented.id, rev: drawing.rev, selection: selection)
     }
 
+    public func localEpoch(for presented: LivePresentation) -> Int? {
+        guard !switching, !reviewing, !recovering, let route, route.online, presented.kind == .demo,
+              !presented.frozen, presented == active, presented.route.callId == route.callId,
+              presented.route.sameFloor(as: route), let demo, !demo.paused else { return nil }
+        return demo.localEpoch
+    }
+
+    public func payload(_ message: LocalDemoMessage, for presented: LivePresentation) -> LocalDemoData? {
+        guard message.callId == presented.route.callId, message.id == presented.id,
+              message.floorVersion == presented.route.floorVersion, message.agentId == presented.presenter.agentId,
+              message.data.epoch == localEpoch(for: presented) else { return nil }
+        return message.data
+    }
+
+    public func localInput(_ message: JSONValue, epoch: Int, for presented: LivePresentation) -> ClientFrame? {
+        guard localEpoch(for: presented) == epoch, var fields = message.objectValue else { return nil }
+        if let sent = fields["epoch"], sent.intValue != epoch { return nil }
+        fields["epoch"] = .number(Double(epoch))
+        guard let data = LocalDemoData(.object(fields)) else { return nil }
+        return .localDemo(callId: presented.route.callId, floorVersion: presented.route.floorVersion, id: presented.id, data: data)
+    }
+
+    public func localControl(_ action: LocalDemoControl, epoch: Int, for presented: LivePresentation) -> ClientFrame? {
+        if action == .take && demo?.caller != false || action == .release && demo?.caller != true { return nil }
+        return localInput(["op": .string(action.rawValue)], epoch: epoch, for: presented)
+    }
+
     public func canSendDemoInput(for presented: LivePresentation) -> Bool {
         guard !switching, !reviewing, !recovering, let route, route.online else { return false }
         return active == presented && !presented.frozen && presented.kind == .demo &&
@@ -425,6 +459,9 @@ public final class PresentationDisplay {
             }
         case .demo:
             guard let image = frame.demo, image.jpeg.utf8.count <= 700_000 else { return recover() }
+            guard image.local != true || image.localEpoch != nil else { return recover() }
+            if current, let demo, (demo.local == true) != (image.local == true) { return recover() }
+            if current, let old = demo?.localEpoch, let incoming = image.localEpoch, incoming < old { return nil }
             if let point = image.cursor, !(0...960).contains(point.x) || !(0...600).contains(point.y) { return recover() }
             if !current {
                 remember()

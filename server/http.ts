@@ -462,6 +462,15 @@ export function createHttpServer(deps: HttpDeps): Server {
       if (path.startsWith("/api/dev/")) return deps.api.dev(req, res, path.slice("/api/dev/".length).replace(/\/+$/, ""));
       if (path.startsWith("/api/")) return sendJson(res, 404, { ok: false, error: "not found" });
       if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { ok: false, error: "method not allowed" });
+      if (path === "/demo.html") {
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+          "content-security-policy": "sandbox allow-scripts; frame-ancestors 'self'",
+          "referrer-policy": "no-referrer", "x-content-type-options": "nosniff",
+          "permissions-policy": "camera=(), microphone=(), geolocation=(), display-capture=(), payment=(), usb=()",
+        });
+        return res.end(req.method === "HEAD" ? undefined : readFileSync(new URL("./presentation/runtime.html", import.meta.url)));
+      }
       if (path === "/sheet.html") return serveSheetRuntime(res, req.method === "HEAD");
       const upload = /^\/files\/(f[0-9a-f]{20})(?:\/[^/]*)?$/.exec(path);
       if (upload) return serveUpload(deps, req, res, upload[1]!, url);

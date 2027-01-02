@@ -21,7 +21,7 @@ import { PresentationClock } from "../web/src/presentationClock.ts";
 import { CallManager } from "../server/voice/call.ts";
 import { FloorWire } from "../server/voice/floorWire.ts";
 import { PeerKey, PEER_HEADER } from "../server/peerKey.ts";
-import { Presentations, type PresentationFrame } from "../web/src/presentation.ts";
+import { Presentations, type LocalDemoFrame, type PresentationFrame } from "../web/src/presentation.ts";
 import type { CallView, RoomSeat } from "../web/src/types.ts";
 import { boot, fakeVoice, makeApp, tempDir, waitFor } from "./helpers.ts";
 
@@ -151,6 +151,21 @@ test("slow demo connections keep the final frame and cancel stale work", async (
   assert.deepEqual(output, [9]);
 });
 
+test("ownership and cancellations keep their order under app asset backpressure", () => {
+  const sent: string[] = [];
+  const socket = { readyState: 1, bufferedAmount: 7 * 1024 * 1024, send: (text: string) => sent.push(JSON.parse(text).data.op) };
+  const stream = new PresentationStream();
+  const relay = (op: string) => stream.send("call", socket as unknown as WebSocket, { t: "call.demo", data: { op } }, () => true);
+  assert.equal(relay("response"), true);
+  for (const op of ["denied", "state", "cancel"]) assert.ok(relay(op));
+  assert.deepEqual(sent, ["denied", "denied", "state", "cancel"]);
+  const guest: object[] = [];
+  const link = { ...socket, send: (text: string) => guest.push(JSON.parse(text)) };
+  const data = { op: "response", token: "one", epoch: 5, n: 9, chunk: "private" };
+  stream.send("call", link as unknown as WebSocket, { t: "call.demo", data }, () => true, frame => ({ frame }));
+  assert.deepEqual(guest, [{ frame: { t: "call.demo", data: { op: "denied", token: "one", epoch: 5, n: 9 } } }]);
+});
+
 test("the web host supplies the selection route and rejects stale or frozen drawing messages", () => {
   const display = new Presentations();
   const call: CallView = { id: "c", agentId: "a", status: "active", direction: "in", reason: null, startedAt: "", endedAt: null, transcript: [] };
@@ -248,13 +263,15 @@ async function side(name: string, port: number, env: string, key: string, testPo
 async function watch(url: string) {
   const socket = new WebSocket(url.replace("http:", "ws:") + "/ws");
   const frames: PresentationFrame[] = [];
+  const packets: LocalDemoFrame[] = [];
   socket.on("message", (data, binary) => {
     if (binary) return;
     const frame = JSON.parse(data.toString());
     if (frame.t === "call.presentation") frames.push(frame);
+    if (frame.t === "call.demo") packets.push(frame);
   });
   await once(socket, "open");
-  return { socket, frames, send: (msg: object) => socket.send(JSON.stringify(msg)) };
+  return { socket, frames, packets, send: (msg: object) => socket.send(JSON.stringify(msg)) };
 }
 
 test("signed test peers share geometry, while only the bound owner sees the current bird's drawing", async () => {
@@ -517,6 +534,172 @@ for (const remote of [false, true]) {
     assert.doesNotMatch(toBeta, /drawing selection|Orchid|Jasmine/);
     assert.doesNotMatch(JSON.stringify(home.app.calls.get(callId)?.transcript), /Orchid|Jasmine/);
     if (remote) assert.doesNotMatch(home.app.fake.sentTo(home.threads.alpha).join(" "), /Orchid|Jasmine/);
+  });
+}
+
+for (const remote of [false, true]) {
+  test("on-device demo capabilities and ownership on the " + (remote ? "signed guest" : "local") + " floor", async t => {
+    const key = join(tempDir(), "peer.key");
+    writeFileSync(key, randomBytes(32).toString("base64"), { mode: 0o600 });
+    const [a, b] = await ports();
+    const env = "One=http://127.0.0.1:" + a + ",Two=http://127.0.0.1:" + b;
+    const target = await testBoard();
+    t.after(() => target.close());
+    const home = await side("One", a, env, key, remote ? undefined : target.port);
+    t.after(() => home.app.cleanup());
+    const guest = await side("Two", b, env, key, remote ? target.port : undefined);
+    t.after(() => guest.app.cleanup());
+    const presenter = remote ? guest : home;
+    const owner = await watch(home.url);
+    const idle = await watch(home.url);
+    const elsewhere = await watch(guest.url);
+    const legacy = await watch(home.url);
+    t.after(() => { for (const client of [owner, idle, elsewhere, legacy]) client.socket.close(); });
+    const fromIdle = async (frame: object) => {
+      idle.send(frame);
+      idle.socket.ping();
+      await once(idle.socket, "pong");
+    };
+    const demo = async (body: object, thread = presenter.threads.alpha, token = presenter.app.token) => {
+      const reply = await fetch(presenter.url + "/api/cli/demo", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "x-crew-thread": thread, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: reply.status, ...await reply.json() as { id?: string; text?: string } };
+    };
+    owner.send({ t: "call.start", meeting: true, clientId: "on-device", agentId: "alpha" });
+    const callId = await waitFor(() => home.app.calls.activeCall("alpha")?.floor?.roomId);
+    const version = () => home.app.calls.activeCall("alpha")!.floor!.floorVersion;
+    const sync = { t: "call.present", action: "sync", callId, floorVersion: version(), localDemo: 1 };
+    await fromIdle(sync);
+    assert.equal(home.app.meeting.localDemo(callId), false);
+    owner.send(sync);
+    await waitFor(() => home.app.meeting.localDemo(callId));
+    if (remote) await home.app.meeting.switch(callId, { environment: "Two", agentId: "alpha" });
+    const floorVersion = version();
+    const guestId = presenter.app.calls.activeCall("alpha")!.id;
+    assert.equal(presenter.app.meeting.localDemo(guestId), true);
+    const start = { op: "start", target: "test" };
+    assert.equal((await demo(start, presenter.threads.alpha, "invalid")).status, 401);
+    assert.equal((await demo(start, presenter.threads.beta)).status, 409);
+    assert.equal((await demo({ ...start, target: "unregistered" })).status, 403);
+    const opening = demo(start);
+    const first = await waitFor(() => owner.frames.find(f => f.event === "start"));
+    assert.equal(first.demo?.local, true);
+    assert.equal(first.demo.jpeg, "");
+    const { id } = first;
+    const route = { t: "call.present", action: "local", callId, floorVersion, id };
+    const local = (data: object) => ({ ...route, data });
+    const packet = (op: string, match: (data: LocalDemoFrame["data"]) => boolean = () => true) =>
+      waitFor(() => owner.packets.find(p => p.data.op === op && match(p.data))?.data);
+    const bind = async (epoch: number) => {
+      const viewer = randomBytes(16).toString("hex");
+      owner.send(local({ op: "ready", epoch, viewer }));
+      const data = await packet("bind", value => value.viewer === viewer);
+      assert.ok(typeof data.token === "string" && data.token.length > 0);
+      assert.ok(typeof data.epoch === "number" && data.epoch > epoch);
+      return { epoch: data.epoch, token: data.token };
+    };
+    const initial = await bind(first.demo.epoch!);
+    owner.send(local({ op: "ready", epoch: first.demo.epoch, viewer: randomBytes(16).toString("hex") }));
+    const view = { visible: ["Project", "Details", "Save"], scrollY: 0 };
+    owner.send(local({ ...initial, op: "loaded", view }));
+    assert.equal((await opening).id, id);
+
+    const request = { op: "request", request: { path: "/value", method: "GET" } };
+    await fromIdle(local({ ...initial, ...request, n: 1 }));
+    owner.send({ ...local({ ...initial, ...request, n: 2 }), id: "another" });
+    owner.send({ ...local({ ...initial, ...request, n: 3 }), floorVersion: floorVersion - 1 });
+    owner.send(local({ ...initial, ...request, n: 4, epoch: first.demo.epoch }));
+    owner.send(local({ ...initial, ...request, n: 5, token: "wrong-viewer" }));
+    owner.send(local({ ...initial, ...request, n: 6 }));
+    const read = await packet("response", data => data.n === 6 && data.end === true);
+    assert.equal(Buffer.from(String(read.chunk), "base64").toString(), "Seed");
+    assert.equal(read.token, initial.token);
+    assert.equal(read.epoch, initial.epoch);
+    assert.equal(target.state().reads, 1);
+
+    const click = { op: "click", target: "Details", presentationId: id };
+    const interrupted = demo(click);
+    const run = await packet("run");
+    assert.equal(run.action, "click");
+    assert.equal(run.target, click.target);
+    assert.equal(run.token, initial.token);
+    owner.send(local({ ...initial, op: "take" }));
+    await packet("state", data => data.caller === true);
+    assert.equal((await interrupted).status, 409);
+    assert.equal((await demo(click)).status, 409);
+    owner.send(local({ ...initial, op: "edited" }));
+    owner.send(local({ ...initial, op: "request", n: 7, request: {
+      path: "/value", method: "POST", contentType: "application/json", body: JSON.stringify({ text: "Private fixture" }),
+    } }));
+    await packet("response", data => data.n === 7);
+    assert.equal(target.state().saved, "Private fixture");
+    owner.send(local({ ...initial, op: "release" }));
+    const released = await packet("state", data => data.caller === false);
+    assert.ok(typeof released.epoch === "number" && released.epoch > initial.epoch);
+    owner.send(local({ ...initial, ...request, n: 8 }));
+    owner.send(local({ ...initial, op: "take" }));
+    const resumed = demo(click);
+    const resumedRun = await packet("run", data => data.n !== run.n);
+    assert.equal(resumedRun.epoch, released.epoch);
+    owner.send(local({ epoch: released.epoch, token: released.token, op: "result", n: resumedRun.n, ok: true, view }));
+    assert.equal((await resumed).status, 200);
+    const rebound = await bind(released.epoch);
+    assert.notEqual(rebound.token, initial.token);
+    owner.send(local({ ...rebound, ...request, n: 9, token: initial.token }));
+    owner.send(local({ ...rebound, ...request, n: 10 }));
+    const saved = await packet("response", data => data.n === 10);
+    assert.equal(Buffer.from(String(saved.chunk), "base64").toString(), "Private fixture");
+    assert.equal(target.state().reads, 2);
+    assert.deepEqual(owner.packets.filter(p => p.data.op === "response").map(p => p.data.n), [6, 7, 10]);
+
+    const beforeLoad = owner.frames.length;
+    owner.send(local({ ...rebound, op: "loaded", view }));
+    await waitFor(() => owner.frames.slice(beforeLoad).some(f => f.demo?.epoch === rebound.epoch && f.demo.action === "Live"));
+    const inspect = demo({ op: "inspect", presentationId: id });
+    const check = await packet("run", data => data.action === "inspect");
+    const result = { ...rebound, op: "result", n: check.n, ok: false };
+    await fromIdle(local(result));
+    owner.send(local({ ...result, epoch: initial.epoch }));
+    owner.send(local({ ...result, token: initial.token }));
+    owner.send(local({ ...result, n: run.n }));
+    owner.send(local({ ...result, ok: true, view: { visible: ["Details", "Private fixture"], scrollY: 42, lastCallerClick: "Details" } }));
+    const inspected = await inspect;
+    assert.equal(inspected.status, 200);
+    assert.match(inspected.text!, /"scrollY":42/);
+    assert.match(inspected.text!, /"lastCallerClick":"Details"/);
+    assert.doesNotMatch(inspected.text!, /Private fixture/);
+    const absent = demo({ ...click, target: "Missing" });
+    const rejected = await packet("run", data => data.target === "Missing");
+    owner.send(local({ ...result, n: rejected.n }));
+    assert.equal((await absent).status, 409);
+    assert.ok(owner.packets.every(p => p.agentId === "alpha" && p.callId === callId && p.id === id && p.floorVersion === floorVersion));
+
+    if (remote) {
+      const handle = home.app.meeting.controlPresentation.bind(home.app.meeting);
+      t.mock.method(home.app.meeting, "controlPresentation", (key: string, frame: Record<string, unknown>) => {
+        handle(key, frame);
+        if (frame.action === "disconnect") {
+          assert.ok(guest.app.meeting.sendPresentation(guestId, {
+            t: "call.demo", id, data: { ...rebound, op: "response", n: 99, chunk: "old device" },
+          }));
+        }
+      });
+    }
+    legacy.send({ t: "call.accept", meeting: true, callId });
+    legacy.send({ t: "call.present", action: "sync", callId, floorVersion });
+    await waitFor(() => legacy.frames.some(f => f.id === id && f.event === "end"));
+    assert.equal(presenter.app.meeting.localDemo(guestId), false);
+    assert.equal((await demo(click)).status, 409);
+    assert.equal(legacy.frames.some(f => f.event === "snapshot" && f.id === id), false);
+    assert.deepEqual(legacy.packets, []);
+    assert.deepEqual(idle.packets, []);
+    assert.deepEqual(elsewhere.packets, []);
+    assert.deepEqual(idle.frames, []);
+    assert.deepEqual(elsewhere.frames, []);
+    home.app.calls.end(callId);
   });
 }
 

@@ -1,0 +1,1138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; worker-src 'none'">
+<title>Live test app</title>
+<style>
+html,body,iframe{display:block;width:100%;height:100%;margin:0;border:0;overflow:hidden}
+iframe{background:white}
+body{background:#16191d;color:#eef3fb;font:15px system-ui}
+#notice{position:fixed;inset:0;align-content:center;text-align:center;padding:1em;background:#16191d}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<iframe title="Test application" sandbox="allow-scripts" referrerpolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'"></iframe>
+<div id="notice" role="status">Opening test app…</div>
+<script>
+(() => {
+"use strict";
+const frame = document.querySelector("iframe");
+const notice = document.getElementById("notice");
+const base = "https://demo.invalid";
+const random = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, "0")).join("");
+const viewer = random();
+const sendNative = window.webkit?.messageHandlers?.crewDemo;
+let token, epoch, port, boot, binding = 0, seq = 0, pageVersion = 0, loaded = false, frozen = false, caller = false;
+let masks = [], lastCallerClick, currentView, busy, loading, handback;
+const transfers = new Map();
+const historyStack = [];
+let index = -1;
+
+function host(data) {
+  if (frozen) return;
+  if (window === parent) sendNative?.postMessage(data);
+  else parent.postMessage({crewDemo:1, data}, "*");
+}
+
+function send(data) {
+  if (token) host({...data, token});
+}
+
+function fail(text) {
+  notice.textContent = text;
+  notice.hidden = false;
+  send({op:"failed"});
+}
+
+function state(reset=false) {
+  frame.inert = frozen || !token;
+  port?.postMessage({op:"state", caller, binding, paused:frame.inert, reset});
+}
+
+const reads = [];
+function cancel(n) {
+  if (n !== undefined && n !== busy?.n) return;
+  if (loading?.owner) {
+    pageVersion++;
+    loading = null;
+  }
+  busy = null;
+  port?.postMessage({op:"cancel",n});
+}
+
+function take() {
+  if (frozen || !token) return;
+  caller = true;
+  if (busy?.action !== "inspect") cancel();
+  state();
+  if (!handback) send({op:"take"});
+}
+
+function release() {
+  if (frozen || !token || !caller || handback) return;
+  handback = setTimeout(() => {
+    fail("Handback interrupted. Pause and resume the demo to reconnect.");
+    freeze();
+  }, 5000);
+  caller = false;
+  state(true);
+  send({op:"release"});
+}
+
+function dispatchRequest(n, job) {
+  if (job.link && (job.held || !["GET","HEAD"].includes(job.spec.method))) {
+    job.held = true;
+    job.link.postMessage({op:"confirm",n:job.clientId,id:n,epoch});
+  } else {
+    job.held = false;
+    send({op:"request",n,request:job.spec});
+  }
+}
+
+function finishHandback(accepted) {
+  clearTimeout(handback);
+  handback = undefined;
+  if (accepted) {
+    if (caller) send({op:"take"});
+    if (masks.length) send({op:"edited"});
+    if (currentView) send({op:"view",view:currentView});
+  }
+  for (const [n,job] of transfers) {
+    if (!job.held) continue;
+    if (!accepted || (job.link && job.link !== port)) {
+      transfers.delete(n);
+      job.reject(Error("Demo changed"));
+    } else {
+      dispatchRequest(n,job);
+    }
+  }
+}
+
+function freeze() {
+  if (frozen) return;
+  frozen = true;
+  finishHandback(false);
+  token = null;
+  caller = false;
+  cancel();
+  loading = null;
+  pageVersion++;
+  state(true);
+  for (const job of transfers.values()) {
+    clearTimeout(job.timeout);
+    if (job.link === port && port && ["GET","HEAD"].includes(job.spec.method)) reads.push(job);
+    else job.reject(Error("Demo paused"));
+  }
+  transfers.clear();
+}
+
+function resume() {
+  frozen = false;
+  host({op:"ready",viewer});
+}
+
+function address(ref, path) {
+  const url = new URL(ref, new URL(path, base));
+  if (url.origin !== base || url.protocol !== "https:" || url.username || url.password || url.pathname.startsWith("//")) throw Error("Outside the test app");
+  return url.pathname + url.search + url.hash;
+}
+
+function request(spec, link, clientId) {
+  if (!token || frozen || transfers.size >= 24) return Promise.reject(Error("Unavailable"));
+  const n = ++seq;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      transfers.delete(n);
+      reject(Error("Request timed out"));
+    }, 18000);
+    transfers.set(n, {
+      body:"", spec, link, clientId, timeout, held:!!handback,
+      resolve(value) { clearTimeout(timeout); resolve(value); },
+      reject(error) { clearTimeout(timeout); reject(error); },
+    });
+    if (!handback) dispatchRequest(n,transfers.get(n));
+  });
+}
+
+function receive(data) {
+  if (frozen || !data || typeof data !== "object") return;
+  if (data.op === "bind") {
+    if (data.viewer !== viewer || !data.token || (epoch && data.epoch <= epoch)) return;
+    finishHandback(false);
+    binding++;
+    token = data.token;
+    epoch = data.epoch;
+    caller = data.caller;
+    state(true);
+    if (masks.length) send({op:"edited"});
+    for (const job of reads.splice(0)) {
+      if (job.link === port) request(job.spec, port, job.clientId).then(job.resolve,job.reject);
+    }
+    if (loaded && port) {
+      notice.hidden = true;
+      send({op:"loaded", view:currentView});
+    }
+    else navigate(historyStack[index]?.path ?? "/", "replace");
+    return;
+  }
+  if (!token || token !== data.token) return;
+  if (handback && data.op === "state") {
+    if (data.caller !== false || data.epoch !== epoch + 1) return;
+    epoch = data.epoch;
+    finishHandback(true);
+    state(true);
+    return;
+  }
+  if (data.op === "state" && data.epoch > epoch) epoch = data.epoch;
+  if (epoch !== data.epoch) return;
+  switch (data.op) {
+    case "state":
+      caller = data.caller;
+      if (caller && busy?.action !== "inspect") cancel();
+      state();
+      break;
+    case "response":
+    case "denied": {
+      const job = transfers.get(data.n);
+      if (!job) return;
+      if (data.op === "denied" || typeof data.chunk !== "string" || job.body.length !== data.offset || job.body.length > 12 * 1024 * 1024) {
+        transfers.delete(data.n);
+        return job.reject(Error("Test app request denied"));
+      }
+      job.body += data.chunk;
+      if (data.end) {
+        transfers.delete(data.n);
+        job.resolve({body:job.body,status:data.status,contentType:data.contentType,path:data.path});
+      }
+      break;
+    }
+    case "back": case "forward": move(data.op); break;
+    case "cancel":
+      cancel(data.n);
+      break;
+    case "run": {
+      const {n, action, target, value} = data;
+      if (!loaded || !port || busy || loading || (caller && action !== "inspect")) return send({op:"result", n, ok:false});
+      busy = {n,action};
+      if (action === "back" || action === "forward") move(action).then(ok => finish(n,ok));
+      else if (action === "reload") navigate(historyStack[index].path,"replace").then(ok => finish(n,ok));
+      else port.postMessage({op:"run", n, action, target, value});
+      break;
+    }
+  }
+}
+
+function finish(n, ok) {
+  if (busy?.n !== n || (ok && loading?.owner === n)) return;
+  busy = null;
+  send({op:"result",n,ok,view:currentView});
+}
+
+const decode = data => new TextDecoder().decode(Uint8Array.from(atob(data), c => c.charCodeAt(0)));
+function encode(value) {
+  const bytes = new TextEncoder().encode(value);
+  let text = "";
+  for (let i=0; i<bytes.length; i+=8192) text += String.fromCharCode(...bytes.subarray(i,i+8192));
+  return btoa(text);
+}
+
+async function rewrite(value, pattern, replace) {
+  const matches = [...value.matchAll(pattern)];
+  if (matches.length > 512) throw Error("Too many references");
+  const results = await Promise.all(matches.map(replace));
+  let i = 0;
+  return value.replace(pattern, () => results[i++]);
+}
+
+async function render(response, path, key) {
+  const doc = new DOMParser().parseFromString(decode(response.body), "text/html");
+  const resources = new Map();
+  const modules = new Set();
+  const queue = [];
+  let inFlight = 0;
+  async function get(url) {
+    if (inFlight >= 8) await new Promise(resolve => queue.push(resolve));
+    inFlight++;
+    try { return await request({method:"GET",path:url}); }
+    finally { inFlight--; queue.shift()?.(); }
+  }
+  let total = 0;
+  function resource(ref, context, depth, asset=false) {
+    const url = address(ref,context).split("#")[0];
+    if (depth > 8 || resources.size > 128) throw Error("Too many resources");
+    const id = (asset ? "asset:" : "code:") + url;
+    if (resources.has(id)) return resources.get(id);
+    const promise = get(url).then(async answer => {
+      if (answer.status < 200 || answer.status >= 300 || (total += answer.body.length) > 24 * 1024 * 1024) throw Error("Resource unavailable");
+      if (asset && !/^(?:font|image)\//.test(answer.contentType)) throw Error("Expected an asset");
+      if (answer.contentType === "text/css") answer.body = encode(await css(decode(answer.body), answer.path, depth + 1));
+      if (answer.contentType.endsWith("javascript")) answer.body = encode(await script(decode(answer.body), answer.path, depth + 1));
+      return "data:" + answer.contentType + ";base64," + answer.body;
+    });
+    resources.set(id,promise);
+    return promise;
+  }
+  function css(source, url, depth) {
+    return rewrite(source, /url\(\s*["']?([^)"']+)["']?\s*\)/gi, async ([raw,ref]) => {
+      if (/^(data:|#)/i.test(ref)) return raw;
+      try { return 'url("' + await resource(ref.trim(),url,depth,true) + '")'; } catch { return "none"; }
+    });
+  }
+  function script(source, url, depth) {
+    const code = source.replace(/(?<![\w$.])(?:(?:window|document)\.)?location\.(origin|host|hostname|pathname|search|hash|href|protocol|assign|replace|reload|port)\b/g, "globalThis.__demoLocation.$1")
+      .replace(/\bimport\.meta\.url\b/g, () => JSON.stringify(base + url));
+    return rewrite(code, /\b((?:import\s*(?:\(\s*)?|from\s*)["'])([./][^"'\n]+)(["'])/g, ([,start,ref,end]) => {
+      const path = address(ref,url);
+      modules.add(path);
+      return start + base + path + end;
+    });
+  }
+  doc.querySelectorAll("base,meta[http-equiv],iframe,frame,object,embed,link:not([rel=stylesheet])").forEach(el => el.remove());
+  await Promise.all(Array.from(doc.querySelectorAll("script,link[rel=stylesheet],style,img[src]"), async el => {
+    el.removeAttribute("integrity");
+    el.removeAttribute("crossorigin");
+    if (el.localName === "script") {
+      const ref = el.getAttribute("src");
+      if (ref) el.setAttribute("src", await resource(ref,path,0));
+      else if (!el.type || el.type === "module" || el.type.endsWith("javascript")) el.textContent = await script(el.textContent,path,0);
+    } else if (el.localName === "link") {
+      el.setAttribute("href",await resource(el.getAttribute("href"),path,0));
+    } else if (el.localName === "style") {
+      el.textContent = await css(el.textContent,path,0);
+    } else {
+      const ref = el.getAttribute("src");
+      if (!ref.startsWith("data:")) {
+        try { el.setAttribute("src", await resource(ref,path,0)); } catch { el.removeAttribute("src"); }
+      }
+    }
+  }));
+  if (modules.size) {
+    const imports = {};
+    for (const ref of modules) imports[base + ref] = await resource(ref,path,0);
+    const map = doc.createElement("script");
+    map.type = "importmap";
+    map.textContent = JSON.stringify({imports}).replace(/</g,"\\u003c");
+    doc.head.prepend(map);
+  }
+  const config = JSON.stringify({key,path,caller,masks,binding}).replace(/</g,"\\u003c");
+  const start = doc.createElement("script");
+  start.textContent = "(" + bootstrap.toString() + ")(" + config + "," + installDriver.toString() + ")";
+  doc.head.prepend(start);
+  return "<!doctype html>" + doc.documentElement.outerHTML;
+}
+
+async function navigate(path, mode, form) {
+  const version = ++pageVersion;
+  const key = random();
+  const previous = port;
+  const active = token;
+  const owner = !caller ? busy?.n : undefined;
+  const valid = () => version === pageVersion && !frozen && token === active && (!owner || (busy?.n === owner && !caller));
+  loading = {version,owner,previous};
+  try {
+    previous?.postMessage({op:"cancel"});
+    const result = await request(form || {method:"GET",path:path.split("#")[0]});
+    if (!valid()) return false;
+    if (result.contentType !== "text/html" || result.status >= 400) throw Error("Page unavailable");
+    const landed = result.path + new URL(path,base).hash;
+    const markup = await render(result,landed,key);
+    if (!valid()) return false;
+    previous?.close();
+    port = null;
+    currentView = null;
+    loaded = false;
+    if (mode === "push" || index < 0) {
+      index++;
+      historyStack.splice(index);
+    } else if (typeof mode === "number") index = mode;
+    historyStack[index] = {path:landed,key};
+    boot = key;
+    frame.srcdoc = markup;
+    return true;
+  } catch {
+    if (valid()) {
+      if (!previous) fail("This page cannot be opened in the live test app.");
+      else previous.postMessage({op:"state",caller,binding,paused:false});
+      if (owner) finish(owner,false);
+    }
+    return false;
+  } finally {
+    if (loading?.version === version && !boot) loading = null;
+  }
+}
+
+async function move(direction) {
+  const next = index + (direction === "back" ? -1 : 1);
+  const entry = historyStack[next];
+  if (!entry || loading) return false;
+  if (entry.key !== historyStack[index].key) return navigate(entry.path,next);
+  index = next;
+  port?.postMessage({op:"pop",path:entry.path,state:entry.state});
+  return true;
+}
+
+async function child(data, link) {
+  if (!data || link !== port) return;
+  if (data.op === "confirm") {
+    const job = transfers.get(data.id);
+    if (handback || data.epoch !== epoch || !job?.held || job.link !== link || job.clientId !== data.n) return;
+    if (data.pending) {
+      job.held = false;
+      send({op:"request",n:data.id,request:job.spec});
+    } else {
+      transfers.delete(data.id);
+      job.reject(Error("Request aborted"));
+    }
+    return;
+  }
+  if (data.op === "abort") {
+    for (const [n,job] of transfers) {
+      if (job.link !== link || job.clientId !== data.n) continue;
+      transfers.delete(n);
+      job.reject(Error("Request aborted"));
+    }
+    const index = reads.findIndex(job => job.link === link && job.clientId === data.n);
+    if (index >= 0) reads.splice(index,1)[0].reject(Error("Request aborted"));
+    return;
+  }
+  if (data.op === "mask") {
+    if (Array.isArray(data.values)) {
+      if (!masks.length && data.values.length) send({op:"edited"});
+      masks = data.values.slice(0,8192);
+    }
+    return;
+  }
+  if (frozen || !token) {
+    if (data.op === "fetch") link.postMessage({op:"answer", n:data.n});
+    return;
+  }
+  if (data.view) {
+    if (data.view.lastCallerClick !== undefined) lastCallerClick = data.view.lastCallerClick || undefined;
+    currentView = {...data.view, lastCallerClick};
+  }
+  switch (data.op) {
+    case "loaded": {
+      const owner = loading?.owner;
+      loading = null;
+      loaded = true;
+      notice.hidden = true;
+      send({op:"loaded",view:currentView});
+      if (owner) finish(owner,true);
+      break;
+    }
+    case "view": send({op:"view",view:currentView}); break;
+    case "take": take(); break;
+    case "active": send({op:"active"}); break;
+    case "result": finish(data.n, data.ok === true); break;
+    case "navigate":
+      if (data.binding === binding && !loading) void navigate(data.path,data.replace ? "replace" : "push",data.form);
+      break;
+    case "history": {
+      if (loading?.owner && loading.previous === link) {
+        const n = loading.owner;
+        cancel(n);
+        send({op:"result",n,ok:false});
+      }
+      const entry = {path:data.path, state:data.state, key:historyStack[index].key};
+      if (!data.replace) { index++; historyStack.splice(index); }
+      historyStack[index] = entry;
+      break;
+    }
+    case "back": case "forward": void move(data.op); break;
+    case "fetch":
+      try {
+        if (data.binding !== binding && !["GET","HEAD"].includes(data.request.method)) throw Error("Demo changed");
+        const response = await request(data.request,link,data.n);
+        if (link === port) link.postMessage({op:"answer", n:data.n, response});
+      } catch {
+        if (link === port) link.postMessage({op:"answer", n:data.n});
+      }
+      break;
+  }
+}
+
+window.crewDemo = {receive,freeze,resume,take,release};
+addEventListener("message", event => {
+  if (window !== parent && event.source === parent && event.data?.crewDemo === 1) {
+    if (event.data.freeze) freeze();
+    else if (event.data.take) take();
+    else if (event.data.release) release();
+    else if (event.data.resume) resume();
+    else receive(event.data.data);
+  } else if (boot && event.source === frame.contentWindow && event.data?.boot === boot && event.ports.length === 1) {
+    boot = null;
+    const link = port = event.ports[0];
+    link.onmessage = event => void child(event.data, link);
+    state();
+  }
+});
+resume();
+
+function bootstrap(config, install) {
+  "use strict";
+  const channel = new MessageChannel();
+  const link = channel.port1;
+  const post = link.postMessage.bind(link);
+  parent.postMessage({boot:config.key}, "*", [channel.port2]);
+  document.currentScript.remove();
+  const base = "https://demo.invalid";
+  let page = new URL(config.path,base);
+  let stopped = false, command, seq = 0, currentState = null, binding = config.binding;
+  const pending = new Map();
+  const define = (object,name,value) => {
+    try { Object.defineProperty(object,name,{value,configurable:false,writable:false}); } catch {}
+  };
+  for (const key of ["RTCPeerConnection","webkitRTCPeerConnection","WebTransport","EventSource","Worker","SharedWorker","PaymentRequest","showOpenFilePicker","showSaveFilePicker","showDirectoryPicker"]) define(window,key,undefined);
+  define(navigator,"sendBeacon",() => false);
+  define(navigator,"credentials",undefined);
+  define(window,"Notification",{permission:"denied",requestPermission:async () => "denied"});
+  define(navigator,"wakeLock",undefined);
+  define(navigator,"mediaDevices",undefined);
+  define(navigator,"clipboard",undefined);
+  window.WebSocket = class {
+    constructor() { throw new Error("Sockets are disabled in test apps."); }
+  };
+  for (const key of ["localStorage","sessionStorage"]) {
+    const store = new Map();
+    define(window,key,{
+      get length() { return store.size; },
+      key: n => [...store.keys()][n] ?? null,
+      getItem: k => store.get(String(k)) ?? null,
+      setItem: (k,v) => { if (store.size < 512) store.set(String(k),String(v)); },
+      removeItem: k => store.delete(String(k)),
+      clear: () => store.clear(),
+    });
+  }
+  const route = ref => {
+    const url = new URL(ref,page);
+    if (url.protocol !== "https:" || url.origin !== base || url.username || url.password || url.pathname.startsWith("//")) throw Error("Outside the test app");
+    return url.pathname + url.search + url.hash;
+  };
+  Object.defineProperty(document,"baseURI",{get:()=>page.href});
+  const go = (ref, replace=false, form) => {
+    if (stopped) return;
+    driver.moving();
+    const path = route(ref);
+    if (!form && path.split("#")[0] === route(page).split("#")[0] && path.includes("#")) {
+      const oldURL = page.href;
+      history[replace ? "replaceState" : "pushState"](null,"",path);
+      dispatchEvent(new HashChangeEvent("hashchange",{oldURL,newURL:page.href}));
+      document.getElementById(decodeURIComponent(page.hash.slice(1)))?.scrollIntoView();
+    } else post({op:"navigate",path,replace,form,binding});
+  };
+  const facade = {
+    assign: ref => go(ref), replace: ref => go(ref,true), reload: () => go(page,true),
+    toString: () => page.href
+  };
+  for (const name of ["href","host","hostname","port","protocol","pathname","search","hash","origin"]) {
+    Object.defineProperty(facade,name,{get:()=>page[name], set(value) {
+      const next = new URL(page);
+      next[name] = value;
+      go(next);
+    }});
+  }
+  define(window,"__demoLocation",facade);
+  Object.defineProperty(history,"state",{get:()=>currentState});
+  for (const name of ["pushState","replaceState"]) define(history,name,(state,title,ref) => {
+    if (stopped) return;
+    driver.moving();
+    const path = route(ref ?? page);
+    currentState = state;
+    page = new URL(path,base);
+    post({op:"history",path,replace:name === "replaceState",state});
+  });
+  define(history,"back",() => post({op:"back"}));
+  define(history,"forward",() => post({op:"forward"}));
+  define(history,"go",n => { if (n === -1) history.back(); else if (n === 1) history.forward(); });
+  const reply = answer => {
+    const {status, contentType, path, body} = answer;
+    const response = new Response([204,205,304].includes(status) ? null : Uint8Array.from(atob(body), c=>c.charCodeAt(0)),
+      {status,headers:{"Content-Type":contentType}});
+    Object.defineProperty(response,"url",{value:base + path});
+    return response;
+  };
+  const fetchApp = async (input, init={}) => {
+    if (stopped) throw Error("Demo paused");
+    const started = binding;
+    const path = route(input instanceof Request ? input.url : input).split("#")[0];
+    const request = new Request(input instanceof Request ? input : base + path,init);
+    if (request.headers.has("authorization") || request.headers.has("proxy-authorization")) throw Error("Credentials are disabled");
+    const method = request.method;
+    const contentType = request.headers.get("content-type") || undefined;
+    const write = method !== "GET" && method !== "HEAD";
+    const body = write ? await request.text() : undefined;
+    if (write && started !== binding) throw Error("Demo changed");
+    if (stopped || body?.length > 65536 || pending.size >= 24 || request.signal.aborted) throw Error("Request unavailable");
+    return new Promise((resolve,reject) => {
+      const n = ++seq;
+      const abort = () => {
+        pending.delete(n);
+        post({op:"abort",n});
+        reject(new DOMException("Request aborted","AbortError"));
+      };
+      request.signal.addEventListener("abort",abort,{once:true});
+      const finish = response => {
+        request.signal.removeEventListener("abort",abort);
+        try {
+          if (!response) throw Error("Test app request denied");
+          resolve(reply(response));
+        } catch (error) { reject(error); }
+      };
+      pending.set(n,{write,finish});
+      post({op:"fetch",n,binding:started,request:{method,path,contentType,body}});
+    });
+  };
+  define(window,"fetch",fetchApp);
+  class LocalRequest extends EventTarget {
+    readyState=0; status=0; responseType=""; responseText=""; response=null; headers=new Headers();
+    emit(name) {
+      const event = new Event(name);
+      this.dispatchEvent(event);
+      this["on"+name]?.(event);
+    }
+    open(method,path,async=true) {
+      if (!async) throw Error("Synchronous requests disabled");
+      this.method=method; this.path=path; this.readyState=1; this.emit("readystatechange");
+    }
+    setRequestHeader(k,v) {this.headers.set(k,v);}
+    getResponseHeader(k) {return this.received?.get(k) ?? null;}
+    getAllResponseHeaders() {return this.received ? "content-type: "+this.received.get("content-type")+"\r\n" : "";}
+    abort() {this.controller?.abort();}
+    async send(body) {
+      this.controller = new AbortController();
+      let done = "load";
+      try {
+        const response = await fetchApp(this.path,{method:this.method,headers:this.headers,body,signal:this.controller.signal});
+        this.status = response.status;
+        this.received = response.headers;
+        this.responseURL = response.url;
+        if (this.responseType === "blob") this.response = await response.blob();
+        else if (this.responseType === "arraybuffer") this.response = await response.arrayBuffer();
+        else {
+          this.responseText = await response.text();
+          this.response = this.responseType === "json" ? JSON.parse(this.responseText) : this.responseText;
+        }
+      } catch { done = this.controller.signal.aborted ? "abort" : "error"; }
+      this.readyState = 4;
+      this.emit("readystatechange"); this.emit(done); this.emit("loadend");
+    }
+  }
+  define(window,"XMLHttpRequest",LocalRequest);
+  const timers = new Set();
+  for (const name of ["setTimeout","setInterval","requestAnimationFrame"]) {
+    const schedule = window[name].bind(window);
+    window[name] = (fn,...args) => {
+      if (typeof fn !== "function") return 0;
+      const invoke = (...values) => {
+        if (stopped) {
+          if (name !== "setInterval") timers.add(() => invoke(...values));
+        } else fn(...values);
+      };
+      return schedule(invoke,...args);
+    };
+  }
+  const driver = install(post,handler => { command=handler; },config.masks);
+  let animations = [];
+  command({op:"state",caller:config.caller,paused:false});
+  link.onmessage = ({data}) => {
+    if (data.op === "state") {
+      stopped = data.paused;
+      if (stopped || binding !== data.binding) {
+        for (const [n,job] of pending) {
+          if (!job.write) continue;
+          pending.delete(n);
+          if (stopped) timers.add(job.finish);
+          else job.finish();
+        }
+      }
+      binding = data.binding;
+      command(data);
+      document.documentElement.inert = stopped;
+      if (stopped) {
+        document.activeElement?.blur?.();
+        for (const animation of document.getAnimations?.() ?? []) {
+          if (animation.playState === "running") {
+            animations.push(animation);
+            animation.pause();
+          }
+        }
+      } else {
+        for (const animation of animations) if (animation.playState === "paused") animation.play();
+        animations = [];
+        for (const fn of timers) queueMicrotask(fn);
+        timers.clear();
+      }
+    } else if (data.op === "pop") {
+      driver.moving();
+      const oldURL = page.href;
+      page = new URL(data.path,base);
+      currentState = data.state;
+      dispatchEvent(new PopStateEvent("popstate",{state:currentState}));
+      if (new URL(oldURL).hash !== page.hash) dispatchEvent(new HashChangeEvent("hashchange",{oldURL,newURL:page.href}));
+    } else if (data.op === "confirm") {
+      post({...data,pending:!stopped && pending.has(data.n)});
+    } else if (data.op === "answer") {
+      const run = pending.get(data.n)?.finish;
+      pending.delete(data.n);
+      if (stopped) timers.add(() => run?.(data.response));
+      else run?.(data.response);
+    } else command(data);
+  };
+  function submit(form, submitter, direct = false) {
+    const allowed = () => !stopped && form.isConnected && !driver.unsafe(form) &&
+      (!submitter || (submitter.type === "submit" && submitter.form === form && !driver.unsafe(submitter)));
+    if (!allowed()) return;
+    if (!direct) {
+      if (!form.noValidate && !submitter?.formNoValidate && !form.reportValidity()) return;
+      if (!form.dispatchEvent(new SubmitEvent("submit",{bubbles:true,cancelable:true,submitter})) || !allowed()) return;
+    }
+    const path = route(submitter?.getAttribute("formaction") || form.getAttribute("action") || page);
+    const method = (submitter?.getAttribute("formmethod") || form.method).toUpperCase();
+    const params = new URLSearchParams(new FormData(form,submitter));
+    if (method === "GET") go(path.split("?")[0] + "?" + params);
+    else if (method === "POST") go(path,false,{path,method,body:String(params),contentType:"application/x-www-form-urlencoded"});
+  }
+  define(HTMLFormElement.prototype,"requestSubmit",function(button) { submit(this,button); });
+  define(HTMLFormElement.prototype,"submit",function() { submit(this,undefined,true); });
+  addEventListener("keydown", event => {
+    const input = event.target;
+    if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || !(input instanceof HTMLInputElement) ||
+        !input.form || !["text","number","search"].includes(input.type)) return;
+    event.preventDefault();
+    const elements = Array.from(input.form.elements);
+    const button = elements.find(el => el.type === "submit");
+    if (button) button.click();
+    else if (elements.filter(el => el instanceof HTMLInputElement && /^(text|search|tel|url|email|password|date|month|week|time|datetime-local|number)$/.test(el.type)).length === 1) submit(input.form);
+  });
+  addEventListener("click", event => {
+    if (event.defaultPrevented) return;
+    const button = event.target.closest?.("button,input");
+    if (button?.type === "submit" && button.form) {
+      event.preventDefault();
+      submit(button.form,button);
+      return;
+    }
+    const link = event.target.closest?.("a[href],area[href]");
+    if (!link) return;
+    event.preventDefault();
+    if (!link.hasAttribute("download") && (!link.target || link.target === "_self")) go(link.getAttribute("href"));
+  });
+  addEventListener("DOMContentLoaded",() => {
+    post({op:"loaded",view:driver.view()});
+    for (const el of document.querySelectorAll("input,textarea")) el.autocapitalize = "none";
+  },{once:true});
+}
+
+function installDriver(send, onCommand, secrets) {
+  const fields = "input,textarea,select";
+  const controls = fields + ",button,a[href],summary,[role=button],[role=link],[role=tab],[role=option],[role=radio],[role=checkbox],[role=switch],[role=menuitem]";
+  const entries = "article,li,[role=listitem],dt,dd,th,td";
+  const readable = controls + "," + entries + ",h1,h2,h3,h4,h5,h6,[role=heading],[role=status],label,output";
+  const hidden = "[inert],[hidden],[aria-hidden=true],output,[contenteditable]";
+  const auth = /\b(sign\s*(in|up)|log\s*(in|on)|oauth)\b|pass\s*(word|code|phrase|key)|credential|войти|пароль/i;
+  const privateField = /secret|token|api\s*key|user\s*name|e\s*mail|one\s*time|(security|verification|auth)\s*code|(?:credit|debit)\s*card|(?:cc|card|account)\s*number|\b(pin|otp|cvc|cvv|card|pwd|ssn)\b|секрет|токен|код подтверждения/i;
+  const normalize = s => (typeof s === "string" ? s : "").normalize("NFKC").replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
+  const spellings = s => {
+    const text = normalize(s).toLowerCase();
+    const compact = text.replace(/[^\p{L}\p{N}]/gu, "");
+    return compact && compact !== text ? [text, compact] : [text];
+  };
+  const mask = new Set(secrets);
+  const established = new WeakMap();
+  const inputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  const areaValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  const editable = el => el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && /^(text|search|number)$/.test(el.type);
+  const accessor = el => el instanceof HTMLTextAreaElement ? areaValue : inputValue;
+  const limit = el => el.maxLength < 0 ? 256 : Math.min(256, el.maxLength);
+  let caller = false, paused = true, awaiting = false, driving = false;
+  let pending, cursor, scrollBox, refresh, lastView, lastClick, clickedControl;
+
+  function protect(raw) {
+    const size = mask.size;
+    for (const text of spellings(raw)) {
+      const width = Math.min(3, text.length);
+      for (let i = 0; width && i + width <= text.length && mask.size < 8192; i++) {
+        mask.add(text.slice(i, i + width));
+      }
+    }
+    if (mask.size !== size) send({ op: "mask", values: [...mask] });
+  }
+
+  function clean(label, control) {
+    if (!label || label.length > 256 || /[a-z]+:|www\.|\/|@|\[\[|\]\]|\w\.\w{2,}\b/i.test(label)) return "";
+    if (control && established.get(control) === label) return label.slice(0, 80);
+    if (mask.size >= 8192) return "";
+    for (const text of spellings(label)) {
+      for (let i = 0; mask.size && i < text.length; i++) {
+        for (let size = 1; size <= 3; size++) if (mask.has(text.slice(i, i + size))) return "";
+      }
+    }
+    return label.slice(0, 80);
+  }
+
+  function content(el) {
+    if (!el || el.matches(fields + ",output,[contenteditable]")) return "";
+    if (!el.querySelector(fields + ",output,[contenteditable],[aria-hidden=true]")) return el.innerText || "";
+    let out = "";
+    for (const child of el.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) out += child.data;
+      else if (child instanceof HTMLElement && !child.matches(hidden + ",script,style,template") && child.getClientRects().length) out += content(child);
+    }
+    return out;
+  }
+
+  function references(el, attribute) {
+    return (el.getAttribute(attribute) || "").split(/\s+/).filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
+  }
+
+  function nameOf(el) {
+    const labels = references(el, "aria-labelledby").map(content).join(" ");
+    return normalize(labels || el.getAttribute("aria-label") || content(el) ||
+      (el.labels && Array.from(el.labels, content).join(" ")) || el.placeholder || el.title);
+  }
+
+  function sensitive(el) {
+    const isField = el.matches(fields);
+    if (el instanceof HTMLInputElement && !editable(el) && !/^(checkbox|radio|button|submit|reset|range)$/.test(el.type)) return true;
+    if (isField && !["", "on", "off"].includes((el.getAttribute("autocomplete") || "").toLowerCase())) return true;
+    const related = isField ? [...el.labels || [], ...references(el, "aria-labelledby"), ...references(el, "aria-describedby")] : [];
+    const hints = related.flatMap(node => [node, ...node.querySelectorAll("[aria-label],[alt],[title]")])
+      .flatMap(node => [node.textContent, node.getAttribute("aria-label"), node.getAttribute("alt"), node.title]);
+    const form = el.form || el.closest("form");
+    const submit = el.matches("input[type=submit],input[type=button]") && el.getAttribute("value");
+    const hint = normalize([nameOf(el), el.name, el.id, el.placeholder, el.title, el.getAttribute("aria-label"), submit,
+      el.getAttribute("href"), el.getAttribute("formaction"), form?.getAttribute("action"), form?.id, form?.name, ...hints].join(" "))
+      .replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]/g, " ");
+    return auth.test(hint) || isField && privateField.test(hint) || !!form?.querySelector("input[type=password]");
+  }
+
+  function controlOf(el) {
+    return el.closest(controls) || el.closest("label")?.control;
+  }
+
+  function unsafe(el) {
+    if (el.closest("[contenteditable],iframe,frame,object,embed,[inert]")) return true;
+    const item = controlOf(el);
+    if (item && sensitive(item)) return true;
+    if (el instanceof HTMLFormElement && (sensitive(el) || Array.from(el.elements).some(field =>
+      field.matches("input:not([type=hidden]),textarea,select") && sensitive(field)))) return true;
+    const link = el.closest("a[href],area[href]");
+    if (link) {
+      try {
+        const url = new URL(link.getAttribute("href"), "https://demo.invalid/");
+        if (url.origin !== "https://demo.invalid" || url.protocol !== "https:" || url.username || url.password ||
+            link.hasAttribute("download") || !["", "_self"].includes(link.target.toLowerCase())) return true;
+      } catch { return true; }
+    }
+    return false;
+  }
+
+  function point(el) {
+    const box = el.getBoundingClientRect();
+    const x = (Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2;
+    const y = (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2;
+    if (!box.width || !box.height || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return;
+    const hit = document.elementFromPoint(x, y);
+    if (hit && el.contains(hit)) return { x, y, hit };
+  }
+
+  function selected(el) {
+    return el.matches(':checked,[aria-current]:not([aria-current=false]),[aria-pressed=true],[aria-selected=true],[aria-checked=true],[aria-expanded=true]');
+  }
+
+  function view() {
+    const visible = [];
+    for (const el of document.querySelectorAll(readable)) {
+      if (visible.length >= 30) break;
+      if (el instanceof HTMLOutputElement) {
+        if (el.textContent.trim() && !el.closest("[hidden],[aria-hidden=true]") && point(el)) visible.push("Result displayed (value hidden)");
+        continue;
+      }
+      if (el.matches(entries + ",label") && el.querySelector(controls + ",output")) continue;
+      if (el.closest(hidden) || !point(el) || unsafe(el)) continue;
+      if (el instanceof HTMLSelectElement) {
+        for (const option of el.selectedOptions) {
+          const label = clean(normalize(option.label));
+          if (label && visible.length < 30) visible.push(label.slice(0, 69) + " (selected)");
+        }
+        if (visible.length >= 30) break;
+      }
+      const name = nameOf(el);
+      const label = clean(name, el);
+      if (label) {
+        if (!mask.size && el.matches(controls)) established.set(el, name);
+        const item = selected(el) ? label.slice(0, 69) + " (selected)" : label;
+        if (!visible.includes(item)) visible.push(item);
+      }
+    }
+    const lastCallerClick = lastClick === undefined ? undefined : clean(lastClick, clickedControl) || null;
+    const scrollY = Math.round(scrollBox?.isConnected ? scrollBox.scrollTop : window.scrollY);
+    return { visible, scrollY, lastCallerClick };
+  }
+
+  function publish() {
+    clearTimeout(refresh);
+    refresh = undefined;
+    if (paused) return;
+    const current = view();
+    const key = JSON.stringify(current);
+    if (key === lastView) return;
+    lastView = key;
+    send({ op: "view", view: current });
+  }
+
+  function changed() {
+    if (!refresh && !paused) refresh = setTimeout(publish, 75);
+  }
+
+  function cancel() {
+    cursor?.remove();
+    cursor = undefined;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    send({ op: "result", n: pending.n, ok: false, error: "Demo interrupted. Inspect again before continuing." });
+    pending = undefined;
+  }
+
+  let activity = 0;
+  function take() {
+    if (caller && !paused && performance.now() - activity > 10000) {
+      activity = performance.now();
+      send({op:"active"});
+    }
+    if (!caller && !paused) {
+      caller = awaiting = true;
+      send({ op: "take" });
+      cancel();
+    }
+    changed();
+  }
+
+  function capture(event) {
+    const el = event.composedPath()[0];
+    if (event.type === "paste" || event.type === "drop") {
+      const text = (event.clipboardData || event.dataTransfer)?.getData("text/plain");
+      if (text) protect(text);
+    }
+    const trusted = event.isTrusted && !driving;
+    if (trusted && event.type !== "focus" && event.type !== "submit") take();
+    if (!(el instanceof Element)) return;
+    if (paused || unsafe(el) || event.dataTransfer?.files?.length || event.clipboardData?.files?.length) {
+      if (trusted && event.type === "click") {
+        clickedControl = undefined;
+        lastClick = "";
+        publish();
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type === "focus") el.blur();
+      return;
+    }
+    if (!trusted) return;
+
+    if (event.type === "click" || event.type === "change") {
+      const item = controlOf(el);
+      clickedControl = item;
+      if (item instanceof HTMLSelectElement) lastClick = normalize(item.selectedOptions[0]?.label);
+      else if (item) lastClick = nameOf(item);
+      else if (event.type === "click") lastClick = normalize(content(el.closest(entries)));
+      if (event.type === "click") publish();
+    }
+    if (editable(el)) {
+      if (event.type === "focus" || event.type === "beforeinput") {
+        el.autocomplete = "off";
+        if (el.maxLength < 0 || el.maxLength > 256) el.maxLength = 256;
+      }
+      if (event.type === "input" || event.type === "change") {
+        const { get, set } = accessor(el);
+        const value = get.call(el);
+        if (value.length > limit(el)) set.call(el, value.slice(0, limit(el)));
+        protect(value);
+      }
+    }
+  }
+
+  for (const type of ["pointerdown", "mousedown", "touchstart", "click", "auxclick", "keydown", "focus", "beforeinput", "input", "change", "paste", "drop", "submit"]) {
+    addEventListener(type, capture, { capture: true, passive: false });
+  }
+  addEventListener("wheel", event => { if (event.isTrusted) take(); }, { capture: true, passive: true });
+
+  addEventListener("scroll", event => {
+    const box = event.target === document ? document.scrollingElement : event.target;
+    if (!(box instanceof Element)) return;
+    scrollBox = box;
+    changed();
+  }, true);
+
+  function scroll(el, direction) {
+    const root = document.scrollingElement || document.documentElement;
+    const boxes = [];
+    for (let at = el; at; at = at.parentElement) {
+      if (at === root || /auto|scroll|overlay|hidden/.test(getComputedStyle(at).overflow)) boxes.push(at);
+    }
+    if (!boxes.includes(root)) boxes.push(root);
+    const before = boxes.map(box => [box.scrollLeft, box.scrollTop]);
+    if (direction) {
+      const box = boxes.find(b => b !== root && /auto|scroll|overlay/.test(getComputedStyle(b).overflowY) &&
+        (direction < 0 ? b.scrollTop > 0 : b.scrollTop + b.clientHeight < b.scrollHeight - 1)) || root;
+      box.scrollBy({ top: direction * Math.min(400, box.clientHeight * 0.8), behavior: "instant" });
+    } else {
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    }
+    boxes.forEach((box, i) => {
+      if (box.scrollLeft !== before[i][0] || box.scrollTop !== before[i][1]) {
+        scrollBox = box;
+      }
+    });
+  }
+
+  function mark({ x, y }) {
+    if (!cursor?.isConnected) {
+      cursor = document.createElement("span");
+      cursor.setAttribute("aria-hidden", "true");
+      cursor.style.cssText = "all:initial;position:fixed;z-index:2147483647;pointer-events:none!important;user-select:none;filter:drop-shadow(0 1px 2px #16234288)";
+      const ns = "http://www.w3.org/2000/svg";
+      const arrow = document.createElementNS(ns, "svg");
+      arrow.setAttribute("width", "25");
+      arrow.setAttribute("height", "30");
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("d", "M2 2L22 17L13 17L10 26Z");
+      path.setAttribute("fill", "#2069ed");
+      path.setAttribute("stroke", "#fff");
+      path.setAttribute("stroke-width", "2");
+      path.setAttribute("stroke-linejoin", "round");
+      arrow.append(path);
+      cursor.attachShadow({ mode: "closed" }).append(arrow);
+      document.body.append(cursor);
+    }
+    cursor.style.left = x - 2 + "px";
+    cursor.style.top = y - 2 + "px";
+    cursor.style.transformOrigin = "2px 2px";
+  }
+
+  function locate(target, fill) {
+    const candidates = [];
+    for (const el of document.querySelectorAll(fill ? "input,textarea" : controls)) {
+      if ((fill && (!editable(el) || el.readOnly)) || el.closest(hidden + ",:disabled,[aria-disabled=true]") || !el.getClientRects().length) continue;
+      if (nameOf(el) !== target && (!fill || normalize(el.placeholder) !== target)) continue;
+      if (!unsafe(el) && getComputedStyle(el).visibility === "visible") candidates.push(el);
+    }
+    return candidates.length === 1 ? candidates[0] : null;
+  }
+
+  function fill(el, value) {
+    if (!editable(el) || el.readOnly || typeof value !== "string" || value.length > limit(el) || value.includes("\0")) return false;
+    const probe = document.createElement(el.localName);
+    if (el instanceof HTMLInputElement) probe.type = el.type;
+    probe.value = value;
+    if (probe.value !== value) return false;
+    if (!el.isConnected || unsafe(el) || !editable(el) || el.readOnly || value.length > limit(el) || !point(el)) return false;
+    protect(value);
+    accessor(el).set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  }
+
+  function click(el, { hit, x, y }) {
+    for (const type of ["pointerover", "mouseover", "pointermove", "mousemove", "pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+      if (!el.isConnected || document.elementFromPoint(x, y) !== hit || !el.contains(hit) || unsafe(hit)) return false;
+      const Mouse = type.startsWith("pointer") && window.PointerEvent ? PointerEvent : MouseEvent;
+      const event = new Mouse(type, {
+        bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0,
+        buttons: type.endsWith("down") ? 1 : 0, pointerId: 1, pointerType: "mouse", isPrimary: true, detail: 1,
+      });
+      hit.dispatchEvent(event);
+    }
+    return true;
+  }
+
+  function run(command) {
+    const { n, action, target, value } = command;
+    const finish = (error) => {
+      if (pending === command) pending = undefined;
+      send(error ? { op: "result", n, ok: false, error } : { op: "result", n, ok: true, view: view() });
+      changed();
+    };
+    if (paused) return finish("Demo paused.");
+    if (action === "inspect") return finish();
+    if (caller || pending) return finish("Wait for control to return.");
+    pending = command;
+    const invalid = "Choose one visible, safe test control.";
+    const started = performance.now();
+    const attempt = () => {
+      if (pending !== command) return;
+      driving = true;
+      try {
+        if (action === "scroll" && (target === "up" || target === "down")) {
+          cursor?.remove();
+          const center = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+          const box = scrollBox?.isConnected && scrollBox !== document.scrollingElement && point(scrollBox) ? scrollBox : center;
+          scroll(box, target === "up" ? -1 : 1);
+          return finish();
+        }
+        if (!["click", "fill"].includes(action) || typeof target !== "string" || !target.trim() || target.length > 120) return finish(invalid);
+        const name = normalize(target);
+        const item = locate(name, action === "fill");
+        if (!item && performance.now() - started < 1200) {
+          command.timer = setTimeout(attempt, 60);
+          return;
+        }
+        if (!item) return finish(invalid);
+        if (!command.item) {
+          scroll(item);
+          const at = point(item);
+          if (!at) return finish(invalid);
+          mark(at);
+          command.item = item;
+          command.timer = setTimeout(attempt, 130);
+          return;
+        }
+        const at = point(item);
+        if (command.item !== item || !at || unsafe(at.hit)) return finish(invalid);
+        mark(at);
+        const ok = action === "fill" ? fill(item, value) : click(item, at);
+        if (!ok) return finish(invalid);
+        if (cursor && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          cursor.animate?.([{ transform: "scale(.75)" }, { transform: "scale(1)" }], { duration: 250 });
+        }
+        finish();
+      } catch {
+        finish(invalid);
+      } finally {
+        driving = false;
+      }
+    };
+    attempt();
+  }
+
+  onCommand(command => {
+    if (command?.op === "state") {
+      if (command.caller || command.paused || command.reset) awaiting = false;
+      caller = command.caller || awaiting;
+      paused = command.paused;
+      if (caller || paused) cancel();
+      if (paused) lastView = undefined;
+      else changed();
+    } else if (command?.op === "cancel") {
+      if (command.n === undefined || command.n === pending?.n) cancel();
+    } else if (command?.op === "run" && Number.isSafeInteger(command.n)) {
+      const { n, action, target, value } = command;
+      run({ n, action, target, value });
+    }
+  });
+
+  new MutationObserver(changed).observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+  addEventListener("resize", changed);
+  addEventListener("DOMContentLoaded", changed);
+  return {view, unsafe, moving() { if (!driving) cancel(); }};
+}
+})();
+</script>
+</body>
+</html>

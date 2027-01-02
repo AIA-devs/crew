@@ -72,9 +72,25 @@ test("tap a link, update and expand the drawing, then ask the presenting bird by
     expect(messages().find(text => text.includes("What happens next?"))).not.toContain("drawing selection");
     await page.keyboard.press("Enter");
     await expect(link).toHaveAttribute("aria-pressed", "true");
+    await draw({ op: "clear" });
+    await draw({ op: "use", key: "flow", as: "checkout", params: {
+      items: ["Cart", { label: "Bank", kind: "service", inside: ["Read", { label: "Post", kind: "database", sublabel: "Ledger" }, "Notify"] }, "Receipt"]
+    } });
+    const bank = pane.getByRole("button", { name: "Bank, node 5" });
+    await bank.locator(".rv-kind").tap();
+    await expect(bank).toHaveAttribute("aria-expanded", "true");
+    const post = pane.getByRole("button", { name: /Post.*step 2 in Bank/ });
+    await post.locator(".rv-label").tap();
+    await expect(post).toHaveAttribute("aria-pressed", "true");
+    const detail = '"type":"step 2 in Bank","label":"Post","sublabel":"Ledger"';
+    await expect.poll(() => messages().some(text => text.includes(detail))).toBe(true);
+    await speak("How is this recorded?");
+    await expect.poll(() => messages().find(text => text.includes("How is this recorded?"))).toContain(detail);
+    expect(JSON.stringify(app.calls.get(call.id)?.transcript)).not.toContain("Ledger");
     await app.meeting.switch(call.id, { agentId: "beta" });
     await expect(pane.getByRole("button")).toHaveCount(0);
     expect(app.fake.sentTo(beta).join(" ")).not.toContain("Cart");
+    expect(app.fake.sentTo(beta).join(" ")).not.toContain("Ledger");
     expect(errors).toEqual([]);
   } finally {
     await app.cleanup();

@@ -206,6 +206,7 @@
   overflow: hidden;
   border-radius: 16px;
 }
+.meet-share[hidden] { display: none; }
 .meet-share header, .meet-people header {
   display: flex;
   align-items: center;
@@ -232,7 +233,7 @@
   min-height: 0;
   position: relative;
 }
-.meet-grid:has(.meet-share) + .meet-status {
+.meet-grid:has(.meet-share:not([hidden])) + .meet-status {
   top: auto;
   bottom: 8px;
   max-width: min(70%, 460px);

@@ -372,21 +372,23 @@ test("only the guest presenting in a group gets a drawing selection and shared a
     };
     const { id: presentationId } = await demo({ op: "start", target: "projects" });
     await demo({ op: "fill", presentationId, target: "Name", value: "Only in Lab" });
+    const live = pane.locator(".presentation-local");
+    const app = live.contentFrame().frameLocator("iframe");
+    const name = app.getByRole("textbox", { name: "Name", exact: true });
+    await expect(name).toHaveValue("Only in Lab");
     await button("Minimize call").click();
     await button("Lab").click();
     await page.frameLocator('iframe[title="Lab projects"]').locator('[data-agent="beta"]').click();
     await button("Open call screen").click();
-    const live = pane.getByRole("application", { name: "Live test app" });
-    await expect(live).toBeVisible();
-    const rect = (await live.boundingBox())!;
-    await live.click({ position: { x: 545 * rect.width / 960, y: 225 * rect.height / 600 } });
+    await expect(name).toHaveValue("Only in Lab");
+    await app.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => target.state().saved).toBe("Only in Lab");
     await expect(button("Give back")).toBeVisible();
     await speak("Which button was that?");
     await expect.poll(() => prompts().find(text => text.includes("Which button was that?"))).toContain("live demo");
     await home.meeting.switch(id, { agentId: "alpha" }, "Welcome back.");
     await expect(active).toContainText("Studio");
-    await expect(live).toHaveCount(0);
+    await expect(live).toHaveAttribute("inert", "");
     await expect.poll(() => home.fake.sentTo(studioThreads.alpha).join(" ")).toContain("Welcome back.");
     for (const messages of [home.fake.sentTo(studioThreads.alpha), away.fake.sentTo(labThreads.beta)]) {
       expect(messages.join(" ")).not.toMatch(/Lab board|How does this work|Which button|Only in Lab|live demo/);

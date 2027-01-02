@@ -155,7 +155,7 @@ public struct CrewState: Hashable, Sendable {
             banner = text.isEmpty ? nil : Banner(level: level, text: text)
         case .version(let web):
             webVersion = web
-        case .callAudio, .callPresentation, .callStopAudio, .callMoved, .ack, .secretResult, .agentResult, .subscriptionsResult, .ping, .resume, .unknown:
+        case .callAudio, .callPresentation, .callDemo, .callStopAudio, .callMoved, .ack, .secretResult, .agentResult, .subscriptionsResult, .ping, .resume, .unknown:
             break
         }
     }

@@ -7,8 +7,18 @@
 <style>
 :root {
   color-scheme: light dark;
+  --rv-paper: #fff; --rv-middle: #5f5f62; --rv-ink: #171717;
+  --rv-accent: #3926ec; --rv-canvas: #fafafa; --rv-raised: #f2f2f2;
+  --rv-rule: #ceced2; --rv-accent-soft: #ebe9ff; --rv-on-accent: #fff;
+  --rv-ok: #08795b; --rv-warn: #945000; --rv-danger: #b72139;
   --ink: #1f2328; --muted: #6b7280; --surface: #ffffff;
   --accent: #2f6feb; --ok: #1a8f4e; --warn: #b7700b; --danger: #cf3a32;
+}
+:root[data-scheme=dark] {
+  --rv-paper: #141414; --rv-middle: #b2b2b6; --rv-ink: #ededed;
+  --rv-accent: #9b91ff; --rv-canvas: #0a0a0a; --rv-raised: #1d1d1f;
+  --rv-rule: #414145; --rv-accent-soft: #252048; --rv-on-accent: #0a0a0a;
+  --rv-ok: #71d7b6; --rv-warn: #ffbf69; --rv-danger: #ff8e9b;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -21,7 +31,7 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: transparent;
+  background: var(--rv-canvas);
 }
 #stage {
   display: block;
@@ -29,7 +39,8 @@ html, body {
   height: 100%;
   overflow: visible;
   color: var(--ink);
-  font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Ubuntu, Cantarell, "Noto Sans", "DejaVu Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
   text-rendering: geometricPrecision;
   -webkit-user-select: none;
   user-select: none;
@@ -70,21 +81,74 @@ html, body {
 #crew-layers .c4:not([color]) { color: var(--danger); }
 #stage[role=group] { touch-action: manipulation; }
 #crew-layers [role=button] { cursor: pointer; outline: none; }
+#crew-layers { --tone: var(--rv-accent); }
+#crew-layers [data-tone=c2] { --tone: var(--rv-ok); }
+#crew-layers [data-tone=c3] { --tone: var(--rv-warn); }
+#crew-layers [data-tone=c4] { --tone: var(--rv-danger); }
+#crew-layers [data-tone=mute] { --tone: var(--rv-middle); }
+#crew-layers .rv-body { fill: var(--rv-paper); stroke: var(--rv-rule); stroke-width: 3; }
+#crew-layers .rv-detail { fill: none; stroke: var(--rv-rule); stroke-width: 2.8; }
+#crew-layers .rv-kind { fill: none; stroke: var(--rv-ink); stroke-width: 1.5; }
+#crew-layers text:is(.rv-label,.rv-slot,.rv-value,.rv-heading) { fill: var(--rv-ink); font-weight: 600; }
+#crew-layers text:is(.rv-sub,.rv-edge-label,.rv-index-label) { fill: var(--rv-middle); font-weight: 450; }
+#crew-layers text.rv-tag { fill: var(--tone); font-weight: 550; }
+#crew-layers .rv-line { fill: none; stroke: var(--rv-ink); stroke-width: 3.6; stroke-linecap: butt; }
+#crew-layers .rv-edge[data-tone] .rv-line, #crew-layers .rv-line[data-tone], #crew-layers .rv-body[data-tone],
+#crew-layers .rv-node[data-tone] .rv-body { stroke: var(--tone); }
+#crew-layers .rv-edge[data-tone] text.rv-edge-label { fill: var(--tone); }
+#crew-layers .rv-node:is([data-active],[aria-expanded=true]) .rv-body { fill: color-mix(in srgb,var(--tone) 12%, var(--rv-paper)); stroke: color-mix(in srgb,var(--tone) 55%, var(--rv-rule)); }
+#crew-layers .rv-node:is([data-active],[aria-expanded=true],[aria-pressed=true],[data-tone]) .rv-kind { stroke: var(--tone); }
+#crew-layers .rv-node[aria-pressed=true] .rv-body { stroke: var(--rv-accent); fill: var(--rv-accent-soft); stroke-width: 6; }
+#crew-layers .rv-node[aria-pressed=true] .rv-label { fill: var(--rv-accent); }
+#crew-layers .rv-edge[aria-pressed=true] .rv-edge-label { fill: var(--rv-accent); }
+#crew-layers > .rv-drill > :not([data-inside],[data-opens]) { display: none; }
+#crew-layers .rv-index[data-active] .rv-body, #crew-layers .rv-expand { fill: var(--tone); stroke: var(--tone); }
+#crew-layers text.rv-slot, #crew-layers text.rv-index-label, #crew-layers text.rv-number {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+#crew-layers .rv-index[data-active] .rv-slot, #crew-layers .rv-dots { fill: var(--rv-on-accent); stroke: none; }
+#crew-layers .rv-index[data-active] .rv-index-label { fill: var(--tone); font-weight: 650; }
+#crew-layers .rv-panel { fill: var(--rv-raised); stroke: var(--rv-rule); stroke-width: 3; }
+#crew-layers .rv-tile { fill: var(--rv-paper); stroke: none; }
+#crew-layers .rv-tile.rv-header { fill: var(--rv-raised); }
+#crew-layers .rv-tile.rv-marked { fill: color-mix(in srgb,var(--tone) 14%,var(--rv-paper)); }
+#crew-layers text.rv-value:not(.rv-header,.rv-marked) { font-weight: 450; }
+#crew-layers text.rv-value.rv-marked { fill: var(--tone); }
+#crew-layers .rv-rule { fill: none; stroke: var(--rv-rule); stroke-width: 3; }
+#crew-layers .rv-bar { fill: none; stroke: var(--tone); stroke-width: 10; stroke-linecap: butt; }
+@media (hover: hover) {
+  #crew-layers [role=button]:hover:not([aria-pressed=true]) .rv-body { stroke: var(--rv-middle); }
+  #crew-layers [role=button]:hover .rv-tile { fill: color-mix(in srgb, var(--rv-accent) 10%, var(--rv-paper)); }
+  #crew-layers [role=button]:hover .rv-edge-label { fill: var(--rv-accent); }
+}
 #crew-selection, #crew-focus {
   position: fixed;
   pointer-events: none;
   border-radius: 6px;
 }
 #crew-focus {
-  outline: 2px dashed var(--ink);
+  outline: 2px dotted var(--rv-ink);
 }
 #crew-selection {
-  outline: 2px solid var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--surface) 35%, transparent);
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--rv-accent);
+  outline: 1.5px solid currentColor;
+  background: color-mix(in srgb, var(--rv-accent) 12%, transparent);
+}
+#crew-selection.is-card, #crew-selection.is-line, #crew-focus.is-line {
+  outline: none;
+  background: transparent;
+  color: var(--rv-accent);
+}
+#crew-focus.is-card { outline-offset: -1px; outline-width: 1.5px; }
+#crew-selection svg, #crew-focus svg {
+  display: block;
+  overflow: visible;
 }
 @media (max-width: 520px) {
   #crew-layers :is(.arrow,.arrow2,.line):not([stroke-width],[stroke-width] *) { stroke-width: 5px; }
+  #crew-layers .rv-body, #crew-layers .rv-detail { stroke-width: 4; }
+  #crew-layers .rv-line { stroke-width: 5; }
 }
 </style>
 </head>
@@ -152,6 +216,7 @@ html, body {
   const stage = document.getElementById("stage");
   const defs = document.getElementById("crew-defs");
   const root = document.getElementById("crew-layers");
+  document.documentElement.dataset.scheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const SHAPES = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]);
   const OPEN = new Set(["path", "line", "polyline"]);
@@ -294,17 +359,18 @@ html, body {
 
   function paintHead(head, paint) {
     const path = head.path.style;
-    path.fill = "none";
+    path.fill = head.solid ? paint.stroke : "none";
     path.stroke = paint.stroke;
     path.strokeOpacity = head.line.getAttribute("stroke-opacity") === "0" ? "0" : paint.strokeOpacity;
-    path.strokeWidth = paint.strokeWidth;
+    path.strokeWidth = head.solid ? "0" : paint.strokeWidth;
     path.strokeLinecap = "round";
     path.strokeLinejoin = "round";
     path.strokeDasharray = "none";
-    head.outer.style.opacity = paint.opacity;
+    head.outer.style.opacity = head.solid ? Number(paint.opacity) * Number(path.strokeOpacity) : paint.opacity;
   }
 
   "__CREW_LABELS__";
+  "__CREW_FIGURES__";
   "__CREW_VIEWER__";
   function fitText(states) {
     const labels = states.flatMap(s => Array.from(s.group.querySelectorAll("text[data-fit]")).slice(0, 64));
@@ -408,7 +474,7 @@ html, body {
       if (!entry || entry.hidden || !entry.length) continue;
       const hit = classed(line, state.group, "arrow", "arrow2");
       if (!hit) continue;
-      const size = Math.min(entry.length * 0.45, Math.max(18, (entry.strokeWidth || 3) * 5.5));
+      const size = Math.min(entry.length * 0.45, line.classList.contains("rv-line") ? 24 : Math.max(18, (entry.strokeWidth || 3) * 5.5));
       for (const atEnd of hit.classList.contains("arrow2") ? [false, true] : [true]) found.push({ line, atEnd, size, at: spot(line, entry.length, atEnd), paint: entry.paint });
     }
     return found;
@@ -418,10 +484,11 @@ html, body {
     for (const item of found) {
       const own = item.line.getAttribute("transform");
       const outer = make("g", { "data-crew": "head", transform: `${own ? `${own} ` : ""}translate(${item.at.x} ${item.at.y}) rotate(${item.at.angle})` });
-      const path = make("path", { d: `M${-item.size} ${-item.size * 0.58}L0 0L${-item.size} ${item.size * 0.58}` });
+      const solid = item.line.classList.contains("rv-line");
+      const path = make("path", { d: `M${-item.size} ${-item.size * 0.58}L0 0L${-item.size} ${item.size * 0.58}${solid ? "Z" : ""}` });
       outer.appendChild(path);
       item.line.after(outer);
-      const head = { line: item.line, outer, path, atEnd: item.atEnd };
+      const head = { line: item.line, outer, path, atEnd: item.atEnd, solid };
       paintHead(head, item.paint);
       state.heads.push(head);
     }
@@ -665,15 +732,17 @@ html, body {
     if (parsed && !copy && content && room >= MAX_ELEMENTS) parsed.set(layer.svg, content);
     const group = content?.group ?? make("g", {});
     group.setAttribute("data-layer", layer.id);
-    return { id: layer.id, group, elements: content ? content.count : 0, overlaps: [], masks: [], heads: [], dim: null, moving: [], movers: [], delays: new Map(), solid: new Set(), dashes: 0 };
+    return { id: layer.id, source: layer, group, elements: content ? content.count : 0, overlaps: [], masks: [], heads: [], dim: null, moving: [], movers: [], delays: new Map(), solid: new Set(), dashes: 0 };
   }
 
-  function settle(states, animate) {
+  function settle(states, animate, fixed) {
     for (const state of states) {
       layers.set(state.id, state);
       fixBoxes(state.group);
       if (focus !== null && focus !== state.id) state.group.style.opacity = String(DIMMED);
     }
+    arrangeCards(states.flatMap(decorate));
+    if (!fixed && layers.size === 1 && states[0]?.cards?.length) gridRouting.tree(states[0]);
     fitText(states);
     if (typeof placeGridLabels === "function") placeGridLabels();
     const measured = states.map((state) => measure(state));
@@ -703,6 +772,7 @@ html, body {
     if (old && animate) return replace(layer, true);
     if (!old && layers.size >= SHEET_LAYERS) return;
     if (old) drop(old, 0);
+    if (layers.size === 1 && layers.values().next().value.tree) recompose(true);
     const state = create(layer, null);
     root.appendChild(state.group);
     settle([state], animate);
@@ -727,6 +797,7 @@ html, body {
       if (state) drop(state, ms);
     }
     if (focus !== null && ids.includes(focus)) setFocus(null, animate);
+    if (layers.size === 1 && layers.values().next().value.cards?.length) return recompose(false);
     if (typeof placeGridLabels === "function") placeGridLabels();
     frameDrawing([], animate);
   }
@@ -771,7 +842,15 @@ html, body {
     return held.layers.reduce((sum, layer) => sum + (valid(layer) ? (layer.svg.match(/<[A-Za-z_:]/g) || []).length : 0), 0);
   }
 
-  function init(sheet, animate, colors) {
+  function recompose(fixed) {
+    const held = {kind:"drawing", title:stage.getAttribute("aria-label"), layers:Array.from(layers.values(), state=>state.source), focus};
+    const pick = selected, active = targets.get(document.activeElement);
+    init(held,false,null,fixed);
+    if (pick) mark(layers.get(pick.layer)?.targets.get(pick.object) ?? null);
+    if (active) layers.get(active.layer)?.targets.get(active.object)?.node.focus({preventScroll:true});
+  }
+
+  function init(sheet, animate, colors, fixed) {
     reset();
     theme(colors);
     const held = sheet !== null && typeof sheet === "object" ? sheet : null;
@@ -792,7 +871,7 @@ html, body {
       states.push(state);
     }
     focus = typeof held.focus === "string" && layers.has(held.focus) ? held.focus : null;
-    settle(states, animate && size(held) <= AT_REST);
+    settle(states, animate && size(held) <= AT_REST, fixed);
   }
 
   function theme(value) {
@@ -802,7 +881,10 @@ html, body {
       const color = value[key];
       if (typeof color === "string" && color.length <= 64 && CSS.supports("color", color)) style.setProperty(`--${key}`, color);
     }
-    if (value.scheme === "light" || value.scheme === "dark") style.setProperty("color-scheme", value.scheme);
+    if (value.scheme === "light" || value.scheme === "dark") {
+      style.setProperty("color-scheme", value.scheme);
+      document.documentElement.dataset.scheme = value.scheme;
+    }
     const heads = [], runs = [];
     for (const state of layers.values()) {
       heads.push(...state.heads);

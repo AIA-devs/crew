@@ -5,6 +5,7 @@ import { after, before, describe, test } from "node:test";
 import { type Browser, type BrowserType, chromium, type Frame, type Page, webkit } from "@playwright/test";
 import { buildDrawingPage, DRAWING_PAGE } from "../scripts/ios-drawing.ts";
 import { VisualLibrary } from "../server/presentation/library.ts";
+import { pick } from "../server/presentation/selection.ts";
 import { sheetPolicy } from "../server/sheet/runtime.ts";
 import { checkSvg } from "../server/sheet/svg.ts";
 import { makeApp, type TestApp } from "./helpers.ts";
@@ -59,6 +60,21 @@ async function open(browser: Browser, base: string, reduced = false): Promise<{ 
     send: (message) => page.evaluate((m) => (window as unknown as { send(m: object): void }).send(m), { crewSheet: 1, ...message }),
     close: () => context.close(),
   };
+}
+
+function listenToPicks(page: Page) {
+  return page.evaluate(() => {
+    const picks: number[] = [];
+    Object.assign(window, { picks });
+    addEventListener("message", event => {
+      if (event.data?.type === "select") picks.push(event.data.object);
+    });
+  });
+}
+
+async function pickedObject(page: Page, index: number): Promise<number> {
+  await page.waitForFunction(i => (window as unknown as { picks: number[] }).picks.length > i, index, {timeout:FRAME_MS});
+  return page.evaluate(i => (window as unknown as { picks: number[] }).picks[i]!, index);
 }
 
 function painted(frame: Frame, ms: number): Promise<boolean> {
@@ -167,6 +183,130 @@ for (const engine of ENGINES) {
     after(async () => {
       await browser?.close();
       await app?.cleanup();
+    });
+
+    test("a five-node scene reflows with its labels, link and selected identity across themes and sizes", async () => {
+      const { frame, page, send, close } = await open(browser, base, true);
+      try {
+        const svg = new VisualLibrary(app.fx.home).render("grid", {
+          nodes: { 4: "Browser", 5: "Upload API", 6: "File store", 8: "Job queue", 9: "Worker" },
+          links: [[4,5,"Upload"],[5,6,"Save"],[5,8,"Queue"],[8,9,"Job"]],
+        });
+        const layer = {id:"upload",svg,at:1};
+        await listenToPicks(page);
+        await send({type:"init",rev:1,theme:THEME,sheet:sheetOf([layer])});
+        const api = frame.getByRole("button", {name:"Upload API, node 5"});
+        const start = frame.getByRole("button", {name:"Browser, node 4"});
+        const storage = frame.getByRole("button", {name:"File store, node 6"});
+        const edge = frame.getByRole("button", {name:"Save, link Upload API → File store"});
+        await api.waitFor();
+        assert.equal(await frame.getByRole("button").count(),9);
+        assert.equal(await frame.locator(".rv-kind").count(),5);
+        assert.equal(await storage.locator("path.rv-body").count(),1);
+        const light = await api.locator(".rv-body").evaluate(el=>getComputedStyle(el).fill);
+        assert.ok((await api.boundingBox())!.x > (await start.boundingBox())!.x);
+        await edge.locator("text").click();
+        assert.equal(await edge.getAttribute("aria-pressed"),"true");
+        assert.equal(pick(layer, await pickedObject(page,0))?.type,"link Upload API → File store");
+        await page.setViewportSize({width:526,height:555});
+        await frame.waitForFunction(() => {
+          const [a,b] = document.querySelectorAll("g.rv-node");
+          return b.getBoundingClientRect().top > a.getBoundingClientRect().bottom;
+        });
+        assert.ok((await api.locator("text").boundingBox())!.height > 16);
+        assert.equal(await edge.getAttribute("aria-pressed"),"true");
+        await send({type:"theme",theme:{scheme:"dark"}});
+        await page.setViewportSize({width:304,height:266});
+        await frame.waitForFunction(() => document.querySelector("text.rv-label")?.getAttribute("font-size") === "46");
+        assert.notEqual(await api.locator(".rv-body").evaluate(el=>getComputedStyle(el).fill),light);
+        assert.equal(await edge.getAttribute("aria-pressed"),"true");
+        assert.ok(await frame.locator("#crew-selection.is-line").isVisible());
+        const outside = await frame.locator("#crew-layers text, .rv-body").evaluateAll(els => els.filter(el => {
+          const b = el.getBoundingClientRect();
+          return b.width <= 0 || b.left < 0 || b.right > innerWidth || b.top < 0 || b.bottom > innerHeight;
+        }).length);
+        assert.equal(outside,0);
+        await storage.locator(".rv-kind").click();
+        assert.equal(pick(layer,await pickedObject(page,1))?.label,"File store");
+        const previous = svg.replace(/ data-(?:slot|cx|cy|from|to)="\d+"/g,"").replaceAll("arrow c1","arrow c2");
+        await send({type:"init",rev:2,sheet:sheetOf([{...layer,svg:previous}])});
+        await frame.locator('.rv-edge[data-tone="c2"]').first().waitFor();
+        assert.ok((await api.boundingBox())!.y > (await start.boundingBox())!.y);
+        await edge.locator("text").click();
+        assert.equal(pick({...layer,svg:previous},await pickedObject(page,2))?.type,"link Upload API → File store");
+      } finally {
+        await close();
+      }
+    });
+
+    test("a nested target keeps the original SVG ordinal and never overlaps an added layer", async () => {
+      const { frame, page, send, close } = await open(browser, base, true);
+      try {
+        const library = new VisualLibrary(app.fx.home);
+        const layer = {id:"main",at:1,svg:library.render("flow", {
+          items:["App",{label:"Service",kind:"service",inside:["Read",{label:"Store",kind:"database",sublabel:"Local"},"Reply"]},"Browser"]
+        })};
+        await page.setViewportSize({width:320,height:330});
+        await listenToPicks(page);
+        await send({type:"init",sheet:sheetOf([layer]),rev:1});
+        const parent = frame.getByRole("button",{name:"Service, node 5"});
+        const child = frame.getByRole("button",{name:"Store, Local, step 2 in Service"});
+        await parent.waitFor();
+        assert.equal(await child.count(),0);
+        await parent.click();
+        assert.equal(await parent.getAttribute("aria-expanded"),"true");
+        await child.locator("text").last().click();
+        const object = await pickedObject(page,1);
+        assert.equal(pick(layer,object)?.sublabel,"Local");
+        const extra = { id:"more",at:2,svg:library.render("grid",{nodes:{8:"Footer"}}) };
+        await send({type:"op",rev:2,op:{kind:"add",layer:extra},selection:{layer:"main",object}});
+        const footer = frame.getByRole("button",{name:"Footer, node 8"});
+        await footer.waitFor();
+        const box = (await footer.boundingBox())!;
+        assert.ok((await child.boundingBox())!.y > box.y+box.height);
+        assert.equal(await child.getAttribute("aria-pressed"),"true");
+        await child.focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await parent.getAttribute("aria-expanded"),"false");
+        assert.ok(await parent.evaluate(el=>el === document.activeElement));
+        await page.keyboard.press("Space");
+        await child.focus();
+        await page.keyboard.press("Escape");
+        assert.ok(await parent.evaluate(el=>el === document.activeElement));
+        assert.equal(await parent.getAttribute("aria-expanded"),"false");
+        assert.equal(await child.count(),0);
+        assert.equal(await frame.locator("#crew-selection").isVisible(),false);
+        await parent.click();
+        await send({type:"op",rev:3,op:{kind:"erase",ids:["main"]},selection:null});
+        await painted(frame,FRAME_MS);
+        assert.equal(await child.count(),0);
+        assert.equal(await frame.locator("#crew-selection").isVisible(),false);
+      } finally {
+        await close();
+      }
+    });
+
+    test("a custom node name preserves authored geometry and in-bounds edits keep template scale", async () => {
+      const { frame, send, close } = await open(browser,base,true);
+      try {
+        const svg = '<g data-object="node 1"><rect class="box" x="100" y="100" width="70" height="40"/><text class="t" x="135" y="120">A</text></g><path class="arrow" d="M170 120h80"/>' +
+          '<g data-object="node"><rect class="box" display="none" x="30" y="30" width="270" height="120"/><text class="t" data-fit="240" display="none">Database</text></g>';
+        await send({type:"init",rev:1,sheet:sheetOf([{id:"custom",svg,at:1}])});
+        await painted(frame,FRAME_MS);
+        assert.equal(await frame.locator("rect.box").first().getAttribute("width"),"70");
+        assert.equal(await frame.locator(".rv-kind,.rv-body").count(),0);
+        assert.equal(await frame.getByRole("button",{name:/Database/}).count(),0);
+        const library = new VisualLibrary(app.fx.home);
+        await send({type:"init",rev:1,sheet:sheetOf([{id:"card",at:1,svg:library.render("grid",{nodes:{5:"Center"}})}])});
+        const card = frame.getByRole("button",{name:"Center, node 5"});
+        await card.waitFor();
+        const original = (await card.boundingBox())!;
+        await send({type:"op",rev:2,op:{kind:"add",layer:{id:"dot",svg:'<circle cx="600" cy="375" r="3"/>',at:2}}});
+        await frame.locator("circle").waitFor();
+        assert.deepEqual(await card.boundingBox(),original);
+      } finally {
+        await close();
+      }
     });
 
     test("a small off-centre diagram fills a narrow phone, stays put on focus, and refits on erase and resize", async () => {
@@ -553,10 +693,13 @@ for (const engine of ENGINES) {
         const layers = Array.from({ length: 130 }, (_, index) => ({ id: `l${index}`, svg: "<rect/>", at: 0 }));
         const groups = () => view.frame.evaluate(() => document.querySelectorAll("#crew-layers > g").length);
         await view.send({ type: "init", sheet: sheetOf(layers), animate: false, theme: THEME });
+        await view.frame.locator('#crew-layers > g[data-layer="l0"]').waitFor({ state: "attached", timeout: FRAME_MS });
         assert.equal(await groups(), 120);
         await view.send({ type: "op", op: { kind: "add", layer: { id: "more", svg: "<rect/>", at: 0 } } });
         assert.equal(await groups(), 120);
         await view.send({ type: "op", op: { kind: "add", layer: { id: "l5", svg: "<circle/>", at: 0 } } });
+        await view.frame.locator('#crew-layers > g[data-layer="l5"] circle').waitFor({ state: "attached", timeout: FRAME_MS });
+        assert.equal(await view.frame.locator('#crew-layers > g[data-layer="more"]').count(), 0);
         assert.equal(await view.frame.evaluate(() => document.querySelectorAll('#crew-layers > g[data-layer="l5"] circle').length), 1);
       } finally {
         await view.close();

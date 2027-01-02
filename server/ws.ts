@@ -24,7 +24,7 @@ import type { VoiceView } from "./voice/voices.ts";
 import { CallSwitches } from "./wsSwitch.ts";
 import { PresentationStream } from "./presentation/stream.ts";
 import { validSelection } from "./presentation/selection.ts";
-import { validDemoInput } from "./presentation/protocol.ts";
+import { validDemoInput, validLocalData } from "./presentation/protocol.ts";
 
 export type Level = "info" | "error";
 
@@ -947,6 +947,13 @@ export class WsServer {
         this.deps.calls().hearing?.(callId, str(frame.stream) || undefined);
         return;
       case "call.present":
+        if (frame.action === "local") {
+          if (this.deps.hub.callSockets.get(callId) === socket && Number.isSafeInteger(frame.floorVersion) &&
+              typeof frame.id === "string" && frame.id.length <= 64 && validLocalData(frame.data)) {
+            this.deps.present?.(callId, { action: "local", floorVersion: frame.floorVersion, id: frame.id, data: frame.data });
+          }
+          return;
+        }
         if (frame.action === "demo") {
           if (this.deps.hub.callSockets.get(callId) === socket && Number.isSafeInteger(frame.floorVersion) &&
               typeof frame.id === "string" && frame.id.length <= 64 && validDemoInput(frame.input)) {
@@ -957,6 +964,7 @@ export class WsServer {
         if (this.deps.hub.callSockets.get(callId) === socket && Number.isSafeInteger(frame.floorVersion) &&
             ["sync", "pause", "resume", "stop"].includes(str(frame.action))) {
           this.deps.present?.(callId, { action: frame.action, floorVersion: frame.floorVersion, id: str(frame.id).slice(0, 64),
+            ...(frame.action === "sync" && frame.localDemo === 1 ? { localDemo: 1 } : {}),
             ...(frame.action === "resume" && frame.interactive === true ? { interactive: true } : {}) });
         }
         if (this.deps.hub.callSockets.get(callId) === socket && validSelection(frame)) {

@@ -281,6 +281,7 @@ export type ServerFrame =
   | import("./subscriptions.ts").SubscriptionResponse
   | { t: "subscriptions.changed" }
   | import("./presentation.ts").PresentationFrame
+  | import("./presentation.ts").LocalDemoFrame
   | { t: "snapshot"; agents: AgentView[]; messages: Record<string, Message[]>; speechRate?: number; sleep?: SleepState; inbox?: InboxItem[]; todos?: TodoItem[]; usage?: UsageMeter[]; archived?: ArchivedAgent[]; newAgent?: NewAgentInfo }
   | { t: "agent.result"; nonce: string; ok: boolean; agentId?: string; error?: string }
   | { t: "agent.removed"; agentId: string }

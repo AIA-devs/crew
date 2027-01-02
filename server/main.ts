@@ -659,6 +659,7 @@ export function createApp(cfg: Config, overrides: AppOverrides = {}): App {
     config: cfg, catalog,
     active: (id) => calls!.activeCall(id),
     current: (id, thread) => store.agent(id)?.current_thread_id === thread,
+    localDemo: (id) => meeting.localDemo(id),
     canPresent: (id) => (meeting.has(id) || meeting.guest(id)) && meeting.canPresent(id),
     narrate: (id, text) => calls instanceof CallManager ? calls.presentStep(id, text) : Promise.resolve(null),
     send: (id, frame) => meeting.sendPresentation(id, frame) || hub.sendPresentation(id, frame),

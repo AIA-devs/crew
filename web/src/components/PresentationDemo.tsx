@@ -237,7 +237,8 @@ function TestField({ rules, apply, cancel }: { rules: Demo["fieldRules"]; apply:
 export function DemoControls({ meta, demo, zoom, toggleZoom }: Props & { toggleZoom: () => void }) {
   const [cancelled, setCancelled] = useState<number>();
   const epoch = activeEpoch(meta, demo);
-  if (epoch === undefined) return null;
+  const remote = "Remote viewer (legacy)";
+  if (epoch === undefined) return !meta.frozen && demo.jpeg ? <span className="demo-status">{remote}</span> : null;
   const input = (value: DemoInput) => send(meta, epoch, value);
   const field = demo.field;
   const error = ["Choose a safe test control", "Tap the field again", "Try again", "No history"].includes(demo.action);
@@ -250,7 +251,9 @@ export function DemoControls({ meta, demo, zoom, toggleZoom }: Props & { toggleZ
         <TestField key={epoch + ":" + field} rules={demo.fieldRules} apply={(value) => input({ op: "fill", field, value })} cancel={() => setCancelled(field)} />
       )}
       <div className="demo-info">
-        <span className="demo-status" role="status" data-error={error || undefined}>{status}</span>
+        <span className="demo-status" role="status" data-error={error || undefined}>
+          {!error && !zoom && field === undefined && demo.action !== "Test data applied" && remote + " · "}{status}
+        </span>
         {zoom && <>
           <button type="button" aria-label="Scroll up" title="Scroll up" onClick={() => input({ op: "scroll", x: 480, y: 300, dy: -360 })}><ArrowUpIcon size={16} /></button>
           <button type="button" aria-label="Scroll down" title="Scroll down" onClick={() => input({ op: "scroll", x: 480, y: 300, dy: 360 })}><ArrowUpIcon size={16} style={{ transform: "rotate(180deg)" }} /></button>

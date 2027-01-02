@@ -8,13 +8,16 @@ struct PresentationDrawing: View {
     let frozen: Bool
     let onSelect: (JSONValue) -> Void
     @State private var failed = false
+    @AppStorage(CrewTheme.key) private var theme = CrewTheme.system.rawValue
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         if failed {
             Button("Retry drawing") { failed = false }
                 .buttonStyle(.bordered)
         } else {
-            DrawingWebView(renderer: renderer, drawing: drawing, frozen: frozen, onSelect: onSelect) {
+            DrawingWebView(renderer: renderer, drawing: drawing, frozen: frozen,
+                           light: (CrewTheme(rawValue: theme)?.scheme ?? scheme) == .light, onSelect: onSelect) {
                 failed = true
             }
             .id(renderer)
@@ -27,6 +30,7 @@ private struct DrawingWebView: UIViewRepresentable {
     let renderer: URL
     let drawing: LiveDrawing
     let frozen: Bool
+    let light: Bool
     let onSelect: (JSONValue) -> Void
     let onFailure: () -> Void
 
@@ -53,7 +57,8 @@ private struct DrawingWebView: UIViewRepresentable {
 
     func updateUIView(_ view: WKWebView, context: Context) {
         view.isUserInteractionEnabled = !frozen
-        context.coordinator.show(drawing, frozen: frozen, view: view, onSelect: onSelect)
+        view.backgroundColor = light ? .white : .clear
+        context.coordinator.show(drawing, frozen: frozen, light: light, view: view, onSelect: onSelect)
     }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
@@ -76,9 +81,15 @@ private struct DrawingWebView: UIViewRepresentable {
         private var frozen = false
         private var sent: Int?
         private var sentFrozen = false
-        private static let theme = [
-            "scheme": "dark", "ink": "#F5F7FA", "muted": "#BBCADB", "surface": "#14191F",
-            "accent": "#8BBFFF", "ok": "#6BDCB6", "warn": "#FFD181", "danger": "#FF9398"
+        private var light = false
+        private var sentLight = false
+        private static let darkTheme = [
+            "scheme": "dark", "ink": "#ededed", "muted": "#b2b2b6", "surface": "#141414",
+            "accent": "#9b91ff", "ok": "#71d7b6", "warn": "#ffbf69", "danger": "#ff8e9b"
+        ]
+        private static let lightTheme = [
+            "scheme": "light", "ink": "#171717", "muted": "#5f5f62", "surface": "#ffffff",
+            "accent": "#3926ec", "ok": "#08795b", "warn": "#945000", "danger": "#b72139"
         ]
 
         init(_ renderer: URL, onFailure: @escaping () -> Void) {
@@ -98,8 +109,9 @@ private struct DrawingWebView: UIViewRepresentable {
             }
         }
 
-        func show(_ drawing: LiveDrawing, frozen: Bool, view: WKWebView, onSelect: @escaping (JSONValue) -> Void) {
+        func show(_ drawing: LiveDrawing, frozen: Bool, light: Bool, view: WKWebView, onSelect: @escaping (JSONValue) -> Void) {
             latest = drawing
+            self.light = light
             self.frozen = frozen
             self.onSelect = onSelect
             push(view)
@@ -117,13 +129,13 @@ private struct DrawingWebView: UIViewRepresentable {
         }
 
         private func push(_ view: WKWebView) {
-            guard loaded, let latest, sent != latest.rev || sentFrozen != frozen else { return }
+            guard loaded, let latest, sent != latest.rev || sentFrozen != frozen || sentLight != light else { return }
             let messages: [[String: Any]]
             do {
                 let selection: Any
                 if !frozen, let picked = latest.selection { selection = try object(picked) }
                 else { selection = NSNull() }
-                if let sent, !frozen, !sentFrozen, let ops = latest.operations(after: sent) {
+                if let sent, !frozen, !sentFrozen, sentLight == light, let ops = latest.operations(after: sent) {
                     messages = try ops.enumerated().map { index, op -> [String: Any] in
                         ["crewSheet": 1, "type": "op", "rev": sent + index + 1, "op": try object(op),
                          "selection": selection]
@@ -131,7 +143,7 @@ private struct DrawingWebView: UIViewRepresentable {
                 } else {
                     let animate = sent == nil && !frozen && latest.animate && attempts == 1
                     messages = [["crewSheet": 1, "type": "init", "animate": animate, "frozen": frozen,
-                                 "rev": latest.rev, "sheet": try object(latest.sheet), "theme": Self.theme,
+                                 "rev": latest.rev, "sheet": try object(latest.sheet), "theme": light ? Self.lightTheme : Self.darkTheme,
                                  "selection": selection]]
                 }
             } catch {
@@ -140,6 +152,7 @@ private struct DrawingWebView: UIViewRepresentable {
             }
             sent = latest.rev
             sentFrozen = frozen
+            sentLight = light
             let attempt = attempts
             view.callAsyncJavaScript(
                 "for (const message of messages) window.crewSheet.receive(message); return true",

@@ -9,6 +9,7 @@ type Op =
   | { kind: "erase"; ids: string[] }
   | { kind: "clear" };
 export type Demo = {
+  local?: true;
   jpeg: string;
   action: string;
   paused: boolean;
@@ -24,6 +25,8 @@ export type DemoInput =
   | { op: "scroll"; x: number; y: number; dy: number }
   | { op: "fill"; field: number; value: string };
 type Identity = { callId: string; agentId: string; floorVersion: number; id: string; kind: "drawing" | "demo"; title: string };
+type LocalRoute = Pick<Identity, "callId" | "agentId" | "floorVersion" | "id">;
+export type LocalDemoFrame = LocalRoute & { t: "call.demo"; data: Record<string, unknown> };
 export type Presentation = Identity & { presenter: RoomSeat; frozen: boolean };
 export type PresentationFrame = Identity & {
   t: "call.presentation";
@@ -38,7 +41,9 @@ type DrawingTarget = { layer: string; object: number };
 type Selection = { t: "call.present"; action: "select"; callId: string; floorVersion: number; id: string; rev: number } &
   (DrawingTarget | { layer: null; object: null });
 export type PresentationControl = Selection | { t: "call.present"; callId: string; floorVersion: number } & (
-  | { id?: string; action: "sync" | "pause" | "resume" | "stop"; interactive?: true }
+  | { action: "sync"; localDemo: 1 }
+  | { id?: string; action: "pause" | "resume" | "stop"; interactive?: true }
+  | { id: string; action: "local"; data: Record<string, unknown> & { epoch: number } }
   | { id: string; action: "demo"; input: DemoInput & { epoch: number } }
 );
 export type Slide = { meta: Presentation; rev: number; sheet?: Sheet; demo?: Demo; op?: Op };
@@ -58,6 +63,10 @@ function freeze(share: Slide): Slide {
   return share.meta.frozen ? share : { ...share, meta: { ...share.meta, frozen: true }, op: undefined };
 }
 
+function sameSpeaker(a: RoomSeat, b?: RoomSeat) {
+  return a.agentId === b?.agentId && a.environment?.name === b.environment?.name;
+}
+
 export class Presentations {
   private latest: Slide | null = null;
   private previous: Slide | null = null;
@@ -66,6 +75,21 @@ export class Presentations {
   private readonly retired = new Set<string>();
   private requested = false;
   private picked?: DrawingTarget;
+
+  localDemos(): Slide[] {
+    return [this.previous, this.latest].filter((s): s is Slide => s?.demo?.local === true);
+  }
+
+  localEpoch(route: LocalRoute, call: CallView | undefined): number | undefined {
+    const live = this.latest;
+    const floor = call?.floor;
+    if (this.reversed || this.requested || !live?.demo?.local || live.meta.frozen || live.demo.paused ||
+        !floor || floor.pendingSpeaker || floor.pendingVersion != null || call.status !== "active" ||
+        route.callId !== call.id || route.callId !== live.meta.callId || route.id !== live.meta.id ||
+        route.agentId !== live.meta.agentId || !sameSpeaker(live.meta.presenter, floor.activeSpeaker) ||
+        route.floorVersion !== floor.floorVersion || route.floorVersion !== live.meta.floorVersion) return;
+    return live.demo.epoch;
+  }
 
   selection(slide: Slide) {
     return slide === this.latest && !slide.meta.frozen ? this.picked : undefined;
@@ -119,7 +143,8 @@ export class Presentations {
     if (!current) return;
     const call = calls[current.meta.callId];
     if (!call || call.status !== "active") return this.clear();
-    if (disconnected || (call.floor?.floorVersion ?? 0) !== current.meta.floorVersion) {
+    if (disconnected || (call.floor?.floorVersion ?? 0) !== current.meta.floorVersion ||
+        (current.demo?.local && !sameSpeaker(current.meta.presenter, call.floor?.activeSpeaker))) {
       this.latest = freeze(current);
       this.picked = undefined;
       this.requested = false;
@@ -161,12 +186,17 @@ export class Presentations {
     if (event === "update" && (!same || (kind === "drawing" && old.rev + 1 !== rev))) {
       if (!this.requested) {
         this.requested = true;
-        send({ t: "call.present", action: "sync", callId, floorVersion });
+        send({ t: "call.present", action: "sync", callId, floorVersion, localDemo: 1 });
       }
       return;
     }
     const sheet = frame.sheet ?? (same && old.sheet && frame.op ? advance(old.sheet, frame.op) : undefined);
     if (kind === "drawing" ? !sheet : kind !== "demo" || !frame.demo) return;
+    if (same && (old.meta.kind !== kind || !!old.demo?.local !== !!frame.demo?.local)) return;
+    if (frame.demo?.local !== undefined && (frame.demo.local !== true || kind !== "demo" || sheet || frame.op ||
+        !seat || (same && !sameSpeaker(old.meta.presenter, seat)) || frame.demo.jpeg !== "" ||
+        typeof frame.demo.epoch !== "number" || !Number.isSafeInteger(frame.demo.epoch) || frame.demo.epoch < 1 || typeof frame.demo.caller !== "boolean" ||
+        typeof frame.demo.paused !== "boolean" || typeof frame.demo.action !== "string")) return;
     this.requested = false;
     if (!same) {
       if (old && old.meta.callId === callId) {

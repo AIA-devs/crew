@@ -28,6 +28,18 @@
 .presentation-drawing:not([inert]), .presentation-drawing:not([inert]) iframe {
   pointer-events: auto;
 }
+.presentation-body iframe.presentation-local {
+  min-width: 0;
+  min-height: 0;
+}
+.presentation-local:not([inert]) { pointer-events: auto; }
+.presentation-body .presentation-local[hidden] { display: none; }
+.presentation[data-local] .demo-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 24ch;
+}
 .presentation-viewport {
   position: relative;
   width: min(100cqw, 160cqh);
@@ -189,6 +201,7 @@
   .presentation-foot .presentation-thumbnail > span:last-child { display: none; }
 }
 @container demo (width < 590px) {
+  .presentation[data-local] .demo-status { flex-basis: 100%; max-width: 100%; }
   .presentation-foot .demo-command { padding: 0; width: 40px; }
   .demo-command svg { display: block; }
   .demo-command span {

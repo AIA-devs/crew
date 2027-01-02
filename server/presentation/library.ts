@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { UserError } from "../errors.ts";
-import { layout } from "./scene.ts";
+import { layout, nodeKind, sublabel } from "./scene.ts";
 import { checkSvg } from "../sheet/svg.ts";
 
 const SIZES = { node: [200, 100], decision: [200, 144], arrow: [160, 0], stack: [180, 130], bar: [240, 56], flow: [160, 0] } as const;
@@ -66,7 +66,7 @@ function text(value: unknown): string {
   return value.trim().replace(/\s+/gu, " ").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-function draw({ shape, x, y, w, h, tone }: Part, label: string, override?: string): string {
+function draw({ shape, x, y, w, h, tone }: Part, label: string, override?: string, kind?: string, detail?: unknown): string {
   const line = shape === "arrow" || shape === "flow";
   const cx = x + w / 2;
   const cy = y + h / 2;
@@ -83,6 +83,7 @@ function draw({ shape, x, y, w, h, tone }: Part, label: string, override?: strin
   } else {
     body = `<rect class="${shape === "bar" ? "soft" : "box"}" x="${x}" y="${y}" width="${w}" height="${h}"/>`;
   }
+  if (detail !== undefined && !label) throw new UserError("Supply the main label with a sublabel.");
   if (label) {
     const vertical = line && Math.abs(h) > Math.abs(w);
     const side = cx < 960 ? 1 : -1;
@@ -91,11 +92,14 @@ function draw({ shape, x, y, w, h, tone }: Part, label: string, override?: strin
     const labelY = line ? Math.min(714, Math.max(36, cy + (vertical ? side * 36 : cy >= 88 ? -52 : 52))) : cy + (shape === "stack" ? rim / 2 : 0);
     const space = line ? (vertical ? 196 : Math.max(140, Math.abs(w) - 16)) : shape === "decision" ? w * .68 : w - 24;
     const fit = Math.floor(Math.min(space, 2 * Math.min(labelX, 1200 - labelX) - 16));
-    const size = line || h >= 56 ? 48 : 38;
-    body += `<text class="${line ? "s" : "t"}" x="${labelX}" y="${labelY}" font-size="${size}" data-fit="${fit}">${label}</text>`;
+    const scale = Math.min(1, h / 100);
+    const sub = sublabel(detail, cx, cy + 26 * scale, fit, scale);
+    const size = sub ? 42 * scale : line || h >= 56 ? 48 : 38;
+    body += `<text class="${line ? "s" : "t"}" x="${labelX}" y="${sub ? cy - 18 * scale : labelY}" font-size="${size}" data-fit="${fit}">${label}</text>` + sub;
   }
-  body = label ? `<g data-object="${shape}">${body}</g>` : body.replace(" ", ` data-object="${shape}" `);
   const shade = override ?? tone;
+  const attrs = `data-object="${shape}"` + (kind ? ` data-kind="${kind}"` : "") + (shade !== "ink" ? ` data-tone="${shade}"` : "");
+  body = label ? `<g ${attrs}>${body}</g>` : body.replace(" ", ` ${attrs} `);
   return shade === "ink" ? body : `<g class="${shade}">${body}</g>`;
 }
 
@@ -186,6 +190,7 @@ export class VisualLibrary {
     const builtIn = Object.hasOwn(SIZES, key);
     const allowed = ["x", "y", "scale", "tone", "label", "labels"];
     if (builtIn) allowed.push("w", "h");
+    if (key === "node") allowed.push("kind", "sublabel");
     const options = fields(params, allowed);
     const x = dimension(options.x, 0, 0, 1200);
     const y = dimension(options.y, 0, 0, 750);
@@ -201,7 +206,7 @@ export class VisualLibrary {
     const svg = parts.map((p, index) => {
       const placed = { ...p, x: builtIn ? x : x + p.x * scale, y: builtIn ? y : y + p.y * scale, w: p.w * scale, h: p.h * scale };
       fit(placed);
-      return draw(placed, index < labels.length ? text(labels[index]) : "", tone);
+      return draw(placed, index < labels.length ? text(labels[index]) : "", tone, nodeKind(options.kind), options.sublabel);
     }).join("");
     return checked(svg);
   }

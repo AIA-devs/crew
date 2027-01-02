@@ -15,6 +15,7 @@ import { PresentationPane, usePresentation } from "./PresentationPane.tsx";
 import { ChevronDownIcon, CloseIcon, HangupIcon, MaximizeIcon, MessageIcon, MicIcon, MicOffIcon, MinimizeIcon, MonitorIcon, PanelRightIcon, UsersIcon, WaveformIcon } from "./icons.tsx";
 
 type Props = {
+  open: boolean;
   session: Session;
   call: CallView;
   floor: MeetingFloor;
@@ -80,7 +81,7 @@ function MeetingAlerts({ session, phase, warning, otherRing }: Pick<Props, "sess
   return warning ? <div role="alert" className="meet-alert">{warning}</div> : null;
 }
 
-export function MeetingStage({ session, call, floor, hostName, phase, agents, legs, servers, warning, otherRing, minimize, showInfo, hangup }: Props) {
+export function MeetingStage({ open, session, call, floor, hostName, phase, agents, legs, servers, warning, otherRing, minimize, showInfo, hangup }: Props) {
   const [captions, setCaptions] = useState(true);
   const [panel, setPanel] = useState<"people" | "message" | null>(null);
   const [hidden, hide] = useState<string | null>(null);
@@ -103,7 +104,7 @@ export function MeetingStage({ session, call, floor, hostName, phase, agents, le
   const share = presentation && hidden !== presentation.id ? presentation : null;
   const full = !!share && expanded;
   const previous = share?.frozen ? memberKey(share.presenter) : null;
-  const presenter = share && [share.presenter.name, share.presenter.environment?.name ?? home].filter(Boolean).join(" · ");
+  const presenter = presentation && [presentation.presenter.name, presentation.presenter.environment?.name ?? home].filter(Boolean).join(" · ");
   const others = share ? [...members] : members.slice(1);
   if (previous) {
     const index = others.findIndex((m) => !m.active && !m.hand && m.key === previous);
@@ -150,20 +151,21 @@ export function MeetingStage({ session, call, floor, hostName, phase, agents, le
       <div className="meet-space">
         <div className="meet-center" inert={panel === "people"}>
           <div className={cls("meet-grid", !!others.length && !full && "has-rail")}>
-            {share ? (
-              <section className="meet-share" aria-label={"Presentation by " + presenter}>
+            {presentation && (
+              <section className="meet-share" hidden={!share} aria-label={"Presentation by " + presenter}>
                 <header>
                   <MonitorIcon size={20} />
                   <span className="meet-presenter">{presenter}</span>
-                  <span className="meet-share-title">{share.title || (share.kind === "demo" ? "Demo" : "Drawing")}</span>
+                  <span className="meet-share-title">{presentation.title || (presentation.kind === "demo" ? "Demo" : "Drawing")}</span>
                   <button type="button" className="meet-icon" onClick={() => expand(!full)} aria-label={full ? "Return to room" : "Full screen"} title={full ? "Return to room" : "Full screen"}>
                     {full ? <MinimizeIcon /> : <MaximizeIcon />}
                   </button>
-                  <button type="button" className="meet-icon" aria-label="Hide presentation" title="Hide presentation" onClick={() => { hide(share.id); expand(false); }}><CloseIcon /></button>
+                  <button type="button" className="meet-icon" aria-label="Hide presentation" title="Hide presentation" onClick={() => { hide(presentation.id); expand(false); }}><CloseIcon /></button>
                 </header>
-                <div className="meet-content"><PresentationPane presentation={share} /></div>
+                <div className="meet-content"><PresentationPane presentation={presentation} visible={!!share && open && !locked && panel !== "people"} /></div>
               </section>
-            ) : <BirdTile member={speaker} phase={phase} locked={locked} select={select} previous={false} />}
+            )}
+            {!share && <BirdTile member={speaker} phase={phase} locked={locked} select={select} previous={false} />}
             <div className="meet-rail" ref={rail} hidden={!others.length || full}>
               {others.map((member) => <BirdTile key={member.key} member={member} phase={phase} locked={locked} select={select} previous={previous === member.key} />)}
             </div>
